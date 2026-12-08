@@ -1,0 +1,9 @@
+services:
+  postgres:
+    image: 'postgres:18'
+    environment:
+      - 'POSTGRES_DB=ledger'
+      - 'POSTGRES_USER=ledger'
+      - 'POSTGRES_PASSWORD=ledger'
+    ports:
+      - '5432:5432'
