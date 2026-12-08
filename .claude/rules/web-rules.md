@@ -1,0 +1,47 @@
+---
+paths:
+  - "backend/*/src/main/java/**/adapter/in/web/**"
+  - "backend/api-gateway/src/main/**"
+  - "docs/api/**"
+---
+
+# Web adapter and public API
+
+## Controllers
+
+- Controllers only translate: request DTO → inbound port → response DTO. No business logic, no repositories, no application services or
+  outbound ports.
+- DTOs are records. Never expose a domain object or a JPA entity. `@Valid` on every request body. Constructor injection only.
+- Public paths are under `/api/v1`. Service-to-service endpoints are under `/internal/**` and never get a gateway route.
+
+## Contract
+
+- Ids are UUIDs, timestamps are ISO 8601 in UTC.
+- Money is `"amountMinor": 5000, "currency": "EUR"`. Never a float or a decimal string.
+- Lists use cursor pagination: `?limit=50&cursor=…` returns `items` and `nextCursor`. Never offset.
+- Every public POST needs an `Idempotency-Key` header, otherwise 400. Same key and same body returns the first response plus
+  `Idempotent-Replayed: true`. Same key and different body returns 422 `IDEMPOTENCY_KEY_REUSED`.
+
+| Status | When |
+|---|---|
+| 200 / 201 | query / create |
+| 202 | transfer still PENDING |
+| 400 | validation |
+| 403 | missing scope |
+| 404 | not found |
+| 409 | state conflict |
+| 422 | business rejection |
+
+- Errors are RFC 9457 `ProblemDetail` (`application/problem+json`) plus `code` and `traceId`. Codes: `VALIDATION_FAILED`,
+  `ACCOUNT_NOT_FOUND`, `ACCOUNT_CLOSED`, `ACCOUNT_NOT_EMPTY`, `CURRENCY_MISMATCH`, `INSUFFICIENT_FUNDS`, `IDEMPOTENCY_KEY_REUSED`,
+  `TRANSFER_NOT_FOUND`, `TRANSFER_NOT_REVERSIBLE`.
+- Domain exceptions are mapped to HTTP here and nowhere else. Never swallow an exception or leak infrastructure details.
+- `docs/api/<service>.yaml` (OpenAPI) describes only what the code implements, plus a "Not built yet" list. Update it in the same change
+  whenever an endpoint, field, status code or error body changes.
+
+## Security
+
+JWT resource server with scopes `accounts:read`, `accounts:write`, `transfers:read`, `transfers:write`, `ledger:admin`. A customer sees and
+moves only their own money. Reversals need `ledger:admin`. Services forward the user's JWT.
+
+Tests: `@WebMvcTest` for one controller. See `test-rules.md`.
