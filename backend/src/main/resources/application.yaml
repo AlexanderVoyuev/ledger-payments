@@ -1,0 +1,22 @@
+spring:
+  application:
+    name: ledger-payments
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    # Each module owns one schema. Migrations live in db/migration/<module>/ and are
+    # found by Flyway's recursive scan of the default location.
+    create-schemas: true
+    schemas: flyway, ledger, accounts
+    default-schema: flyway
+  threads:
+    virtual:
+      enabled: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, modulith
