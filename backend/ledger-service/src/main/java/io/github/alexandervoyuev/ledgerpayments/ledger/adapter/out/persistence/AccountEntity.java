@@ -1,0 +1,41 @@
+package io.github.alexandervoyuev.ledgerpayments.ledger.adapter.out.persistence;
+
+import java.util.UUID;
+
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Account;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Currency;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Money;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+
+@Entity
+@Table(name = "account")
+class AccountEntity {
+
+	@Id
+	private UUID id;
+
+	@Enumerated(EnumType.STRING)
+	@Column(updatable = false)
+	private Currency currency;
+
+	@Column(insertable = false, updatable = false)
+	private long balanceMinor;
+
+	protected AccountEntity() {
+	}
+
+	AccountEntity(Account account) {
+		this.id = account.id();
+		this.currency = account.balance().currency();
+	}
+
+	Account toDomain() {
+		return new Account(id, new Money(balanceMinor, currency));
+	}
+
+}

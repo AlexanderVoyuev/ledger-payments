@@ -1,0 +1,109 @@
+openapi: 3.1.0
+info:
+  title: ledger-service
+  version: 0.0.1
+  description: |
+    Describes only what the code implements.
+
+    Not built yet:
+    - JWT validation and scopes
+    - Idempotency-Key handling
+    - `traceId` in error bodies
+paths:
+  /api/v1/accounts:
+    post:
+      summary: Open an account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currency]
+              properties:
+                currency:
+                  type: string
+                  examples: [EUR]
+      responses:
+        "201":
+          description: The account is open
+          headers:
+            Location:
+              description: Path of the new account
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+        "400":
+          description: The body is not valid JSON, or the currency is missing or not supported (`VALIDATION_FAILED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /api/v1/accounts/{id}:
+    get:
+      summary: Read an account and its balance
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+        "400":
+          description: The id is not a UUID (`VALIDATION_FAILED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such account (`ACCOUNT_NOT_FOUND`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+components:
+  schemas:
+    Account:
+      type: object
+      required: [id, currency, ledgerBalanceMinor, availableBalanceMinor]
+      properties:
+        id:
+          type: string
+          format: uuid
+        currency:
+          type: string
+          enum: [EUR, USD]
+        ledgerBalanceMinor:
+          description: Sum of all postings, in minor units
+          type: integer
+          format: int64
+        availableBalanceMinor:
+          description: Ledger balance minus active holds, in minor units
+          type: integer
+          format: int64
+    Problem:
+      description: RFC 9457 problem details
+      type: object
+      required: [title, status, detail, instance, code]
+      properties:
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+          enum: [VALIDATION_FAILED, ACCOUNT_NOT_FOUND]
