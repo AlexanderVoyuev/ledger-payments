@@ -1,0 +1,38 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+  threads:
+    virtual:
+      enabled: true
+  http:
+    clients:
+      connect-timeout: 500ms
+      read-timeout: 2s
+  cloud:
+    gateway:
+      server:
+        webmvc:
+          # Only public paths are listed. /internal/** of any service must never get a route.
+          routes:
+            - id: accounts
+              uri: ${gateway.ledger-service-url}
+              predicates:
+                - Path=/api/v1/accounts/**
+            - id: transfers
+              uri: ${gateway.transfers-service-url}
+              predicates:
+                - Path=/api/v1/transfers/**
+
+# Override with GATEWAY_LEDGERSERVICEURL and GATEWAY_TRANSFERSSERVICEURL.
+gateway:
+  ledger-service-url: http://localhost:8081
+  transfers-service-url: http://localhost:8082
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info

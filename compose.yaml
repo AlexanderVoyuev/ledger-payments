@@ -1,0 +1,56 @@
+# Full backend:             docker compose up --build
+# Database only (bootRun):  docker compose up -d postgres
+name: ledger-payments
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - ./backend/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - '127.0.0.1:5432:5432'
+    healthcheck:
+      # Over TCP: the temporary server that runs init.sql listens on the socket only.
+      test: pg_isready -h localhost -U postgres
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # The services publish no ports: from the host they are reachable only through the gateway.
+  ledger-service:
+    build:
+      context: backend
+      args:
+        SERVICE: ledger-service
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/ledger_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  transfers-service:
+    build:
+      context: backend
+      args:
+        SERVICE: transfers-service
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/transfers_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api-gateway:
+    build:
+      context: backend
+      args:
+        SERVICE: api-gateway
+    environment:
+      GATEWAY_LEDGERSERVICEURL: http://ledger-service:8081
+      GATEWAY_TRANSFERSSERVICEURL: http://transfers-service:8082
+    ports:
+      - '8080:8080'
+    depends_on:
+      - ledger-service
+      - transfers-service

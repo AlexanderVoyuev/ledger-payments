@@ -1,0 +1,219 @@
+# CLAUDE.md
+
+## Project context
+
+`ledger-payments` is a small core-banking backend: a double-entry ledger with a payments API, split into microservices, with a thin React UI.
+It is a portfolio project, so correctness under concurrency, safe retries and clear decisions matter more than the number of features.
+
+The guiding rule: **money moves inside one service**. Every booking is one local ACID transaction in `ledger-service`.
+
+Work follows a spec-first flow:
+
+1. **Discovery.** A user story goes through Example Mapping (rules, examples, counter-examples, questions). The result is saved as
+   `docs/specs/<feature>.md`.
+2. **Acceptance tests** come from the spec's rules and examples.
+3. **Implementation** comes last.
+
+Treat `docs/specs/*.md` as the source of truth for business behaviour. When code and spec disagree, point it out instead of quietly picking
+one. When this file and the build files disagree on a version, task or module name, the build files win: say so and fix this file.
+
+### Where the rules live
+
+This file holds what every task needs. Layer detail is in `.claude/rules/`, loaded when you work with matching files. Read the file yourself
+before you create the first class in a layer.
+
+| File | Covers |
+|---|---|
+| `domain-rules.md` | `Money`, sealed states, invariants in plain Java |
+| `integration-rules.md` | Use cases, calls to `ledger-service`, recovery job, outbox and Kafka |
+| `persistence-rules.md` | JPA and `JdbcClient`, booking locks, Flyway, database safeguards |
+| `web-rules.md` | Controllers, API contract, status and error codes, scopes, OpenAPI |
+| `test-rules.md` | Kinds of test, conventions, proofs, Spring Boot 4 test packages |
+| `frontend-rules.md` | React client |
+
+## Commands
+
+Monorepo: `backend/` is one Gradle build with one project per service, `frontend/` is an npm project. Gradle wrapper, Kotlin DSL, Java 25
+toolchain, Spring Boot 4.2. Docker must be running, because tests use Testcontainers.
+
+From `backend/`:
+
+```bash
+./gradlew check                                  # ALL tests of all services
+./gradlew build                                  # all tests + jars
+./gradlew :ledger-service:check                  # all tests of one service
+./gradlew :ledger-service:test --tests '*MoneyTest'                        # one class
+./gradlew :ledger-service:test --tests '*MoneyTest.someMethod'             # one method
+./gradlew :ledger-service:test --tests '*BookJournalEntryIT'               # one acceptance class
+./gradlew :ledger-service:test --tests '*HexagonalArchitectureTests'       # layer check only, no Docker needed
+./gradlew :ledger-service:bootRun                # start one service (first: docker compose up -d postgres, in the root)
+./gradlew :ledger-service:bootTestRun            # the same, with its database from Testcontainers
+```
+
+From the root, `docker compose up --build` starts the whole backend. Only the gateway (:8080) and Postgres (:5432, loopback) are published to
+the host.
+
+From `frontend/`: `npm run dev` (:5173, proxies `/api` to the gateway), `npm test -- --run`, `npm run build` (type check and production
+build), `npm run format` (Prettier).
+
+Each folder has its own CI workflow (`.github/workflows/backend.yml`, `frontend.yml`), triggered only by changes in that folder.
+
+"Run ALL tests" means `./gradlew check`. Acceptance tests (`*IT`) run in the same `test` task as the rest. Planned: a separate
+`integrationTest` task that runs them after `test`; update this section and `/accept` when the build has it.
+
+## Services
+
+| Service | Owns | Database | Kafka | When |
+|---|---|---|---|---|
+| `ledger-service` | Accounts, journal, postings, balances | `ledger_db` | publishes `ledger.entries` | MVP, week 1 |
+| `api-gateway` | Routing, JWT validation, rate limits, request ids | none | none | MVP, week 2 |
+| `transfers-service` | Transfer requests, idempotency keys, transfer state | `transfers_db` | publishes `transfers.events` | MVP, week 2 |
+| `payouts-service`, `fx-service`, `bank-simulator` | Payout saga, EUR/USD quotes, fake bank | one each; simulator in memory | | Phase 2 |
+| `reconciliation-service`, `aml-service` | camt.053 matching, AML rules | one each | | Phase 3 |
+
+- **Do not start Phase 2 or 3 work before the MVP is done.** This includes holds, FX, payouts, reconciliation, AML, Kubernetes and Terraform.
+- Do not split accounts from the journal, and do not create a fees service. Either one turns a booking into a distributed transaction.
+- `ledger-service` is the only service that writes money, and it calls no other service.
+- No service reads another service's database. Ids of another service's entities are stored without foreign keys.
+- Services share **contracts only**: JSON Schemas in the versioned `events-contract` module and clients generated from OpenAPI. Never share
+  domain classes such as `Money`; each service has its own. `backend/buildSrc` shares build conventions, not runtime code.
+- The gateway (:8080) routes `/api/v1/accounts/**` to `ledger-service` (:8081) and `/api/v1/transfers/**` to `transfers-service` (:8082). It
+  never routes `/internal/**`.
+- Discovery and config are Compose DNS and environment variables. No Eureka, no Config Server.
+- A new service needs a project in `backend/settings.gradle.kts`, a database and role in `backend/postgres/init.sql`, an entry in
+  `compose.yaml`, a gateway route with a test in `GatewayRoutesTests` if it is public, and a row in the CI matrix.
+
+## Architecture: Hexagonal (Ports & Adapters), inside each service
+
+Package root: `io.github.alexandervoyuev.ledgerpayments.<ledger|transfers|gateway>`. `api-gateway` is configuration only and has no hexagon.
+
+```
+domain/model/            records, value objects, sealed states, domain exceptions
+domain/service/          business rules, plain classes (not Spring beans)
+application/port/in/     use-case interfaces
+application/port/out/    interfaces for everything outside (repository, ledger client, event publisher)
+application/service/     @Service + @Transactional, orchestration only
+adapter/in/web/          @RestController, DTO records
+adapter/in/messaging/    Kafka consumers
+adapter/in/scheduling/   recovery job
+adapter/out/persistence/ JPA entities and repositories, JdbcClient SQL
+adapter/out/messaging/   outbox writer and relay
+adapter/out/ledger/      HTTP client for ledger-service (transfers-service only)
+```
+
+- Dependencies flow inward: adapter → application → domain.
+- Domain uses only the JDK. Application adds only `@Service` and `@Transactional`.
+- Controllers NEVER contain logic. Inbound adapters call inbound ports only; outbound adapters implement outbound ports only.
+- `HexagonalArchitectureTests` (ArchUnit) enforces these dependency rules in `ledger-service` and `transfers-service` (ADR 3).
+- Constructor injection only (no field `@Autowired`).
+
+### Java 25
+
+Records for value objects, sealed interfaces for states and results, pattern matching in `switch` without a `default` branch, so a new state
+fails at compile time. No Lombok. Java only, the bank simulator included.
+
+## Domain rules to keep in mind
+
+### Money and ledger
+
+1. Postings in a journal entry sum to zero per currency. An entry has two or more postings.
+2. Journal entries and postings are append-only. A correction is a reversal: a new mirror entry. Never UPDATE or DELETE them.
+3. A customer account's available balance (ledger balance minus active holds) never drops below zero.
+4. An account holds exactly one currency. MVP transfers are same-currency only.
+5. Amounts are `long` minor units in a `Money` record with the ISO 4217 exponent (2 for EUR, 0 for JPY). Use `Math.addExact`. **Never use
+   `double`, and never use `BigDecimal` for amounts.** `BigDecimal` is only for FX rates, rounded `HALF_EVEN` once, at conversion.
+6. One idempotency key per client creates at most one transfer.
+7. One transfer creates at most one booking, whichever service retries.
+
+Example: A sends 50.00 EUR to B with a 0.50 EUR fee. One entry, three postings: A −5050, B +5000, FEE +50.
+
+- Account kinds: CUSTOMER, FEE, SETTLEMENT, FX, SUSPENSE. CUSTOMER and FEE can never go negative.
+- A booking locks its accounts **in sorted account-id order**, checks the balance, and writes everything in one transaction.
+- The fee is flat (0.50 EUR), set by the server and booked as a third posting to one of N fee sub-accounts chosen by hash.
+- An account closes only at zero balance.
+- The database is the last line of defence. Never remove or weaken its safeguards (`persistence-rules.md`).
+
+### Transfers
+
+- States: REQUESTED → COMPLETED, REJECTED or PENDING; PENDING → COMPLETED or REJECTED; COMPLETED → REVERSED.
+- Every public POST needs an `Idempotency-Key` header. A repeat returns the first response; the same key with another body is refused.
+- A rejected transfer is stored as REJECTED and nothing is booked.
+- **A timeout from `ledger-service` is not a failure**, because the booking may have happened. Answer 202 PENDING; the recovery job retries
+  with the same key.
+
+### Between services
+
+- Commands are synchronous REST, facts are Kafka events written through the service's own outbox.
+- Every internal call is idempotent: `Idempotency-Key` = the caller's own id (the transfer id).
+- Never hold a database transaction open across an HTTP call.
+
+## Development Process
+
+Follow these steps for every feature. Do NOT skip steps.
+
+Step 1: Discovery — Run `/discover`.
+Propose rules, surface questions with options, let the user decide.
+Save the draft spec to `docs/specs/`.
+STOP. User reviews, edits, and annotates the spec.
+Do NOT proceed if the spec has unresolved questions.
+Re-read the final spec before continuing.
+
+Step 2: Acceptance Test — Run `/accept` for the NEXT rule only.
+`@Nested` = rule, test = example. `@SpringBootTest` + MockMvc.
+Complete Step 3 until this rule is GREEN before writing the next.
+
+Step 3: TDD (Inner Loop) — Run `/tdd`: RED → GREEN → REFACTOR → CHALLENGE.
+Write ONE failing test. Minimum code to pass. Refactor.
+Run ALL tests of the service you changed, and of every service if a contract changed. STOP after each cycle.
+
+Step 4: Review — Run `./gradlew check`, then `/review`.
+Verify coverage, service boundaries, no AI smells. Update CLAUDE.md or the matching rule file if new conventions emerged. Write an ADR in
+`docs/adr/` for a decision with real alternatives: options rejected, reason, and a measurement where possible.
+
+## AI Code Generation Risks
+
+- Worthless tests: tautological assertions, `assertNotNull()` instead of value checks, tests that duplicate implementation logic.
+- NEVER modify a test to make it pass. Fix the production code. No `@Disabled`, no loosened assertions, no swallowed exceptions.
+- Concurrency bugs hidden by `synchronized`, `Thread.sleep`, or a lower worker count. Fix the locking in the database instead.
+- Outdated patterns: `jakarta.*`, not `javax.*`. JUnit Jupiter (`org.junit.jupiter`), never JUnit 4. Jackson 3, Testcontainers 2.
+- Verbose Java: records over POJOs, pattern matching over if/else.
+- Over-engineering: no interfaces with one implementation (except hex ports).
+- Complex workarounds: if a fix feels complex, stop and ask.
+
+## Design docs
+
+- Architecture, service contracts and delivery plan: Claude Docs, "Microservices Discovery" (https://claude.ai/artifact/NztumXY6jc7tqZJNauxajX).
+- Entities, REST conventions and error codes: Claude Docs, "Discovery", tab "Modulith design"
+  (https://claude.ai/artifact/VMiJxLn4sGZBNGMsKYa9eg). Its module structure is superseded; where the two differ, Microservices Discovery wins.
+- UI mockups: https://claude.ai/artifact/BVYhvzwoawfaczHDSnmsDU
+- Architecture decisions: numbered ADRs in `docs/adr/`.
+
+## Status (2026-12-16)
+
+Generated skeleton only. No specs and no features yet. Update this section when a spec or rule changes state.
+
+Not in the build yet; add each with the first code that needs it: Kafka and the outbox, `events-contract`, Resilience4j, JWT,
+OpenTelemetry and Jaeger, `integrationTest`, jqwik, WireMock, Toxiproxy, contract tests. `ledger_app` still owns `ledger_db`; the `REVOKE` safeguard needs a separate
+owner role for migrations.
+
+Build order:
+
+1. `ledger-service`: accounts (open, read, close) → book a journal entry → posting history → reversal → outbox → concurrency and property tests
+2. `transfers-service` and `api-gateway`: transfer → fee → idempotency → timeout and recovery → events → reversal → contract and failure tests
+3. `frontend`: the three screens
+
+A struck rule in a spec (`~~Rule N~~`) keeps its number, so rule numbers never shift.
+
+### Open questions
+
+Do not settle these silently. Raise the question in /discover for the feature that needs it.
+
+1. **Uniqueness of a booking.** `UNIQUE (source, source_id)` blocks the reversal of a transfer if it reuses the transfer id, and blocks the
+   second leg of a payout. Proposed: make the key `(source, source_id, kind)`.
+2. **First money.** No use case puts money into a customer account. Proposed: an `ADMIN` booking from SETTLEMENT through the internal API.
+3. **Who calculates the fee**, `transfers-service` or `ledger-service`? The API returns `feeMinor`, but the `transfer` table has no fee column.
+4. **Key of `ledger.entries`.** It is the account id, but one entry touches several accounts. One event per posting, or key by entry id?
+5. HTTP contract tests: Spring Cloud Contract or Pact?
+
+Proposed defaults, to be confirmed in the spec: a reversal that would push the receiver below zero is rejected with `INSUFFICIENT_FUNDS`;
+idempotency keys are kept for 24 hours; 8 fee sub-accounts per currency; another customer's account returns 404, not 403.
