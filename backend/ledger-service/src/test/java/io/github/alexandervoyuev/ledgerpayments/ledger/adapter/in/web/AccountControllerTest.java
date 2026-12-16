@@ -91,6 +91,7 @@ class AccountControllerTest {
 				{
 				  "id": "8c4d6e2f-1b3a-4957-8f60-2a9c7e5d3b14",
 				  "currency": "EUR",
+				  "status": "OPEN",
 				  "ledgerBalanceMinor": 5000,
 				  "availableBalanceMinor": 5000
 				}""");

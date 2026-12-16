@@ -190,7 +190,7 @@ Verify coverage, service boundaries, no AI smells. Update CLAUDE.md or the match
 
 ## Status (2026-12-16)
 
-`docs/specs/open-account.md` is agreed: rule 1 of 7 is implemented. Nothing else is built yet. Update this section when a spec or rule changes state.
+`docs/specs/open-account.md` is agreed: rules 1 and 2 of 7 are implemented, except the rule 2 checks that wait for bookings. Nothing else is built yet. Update this section when a spec or rule changes state.
 
 Not in the build yet; add each with the first code that needs it: Kafka and the outbox, `events-contract`, Resilience4j, JWT,
 OpenTelemetry and Jaeger, `integrationTest`, jqwik, WireMock, Toxiproxy, contract tests. `ledger_app` still owns `ledger_db`; the `REVOKE` safeguard needs a separate

@@ -7,6 +7,7 @@ import java.util.UUID;
 import io.github.alexandervoyuev.ledgerpayments.ledger.TestcontainersConfiguration;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -67,6 +68,29 @@ class OpenAccountIT {
                 assertThat(response).doesNotContainHeader(HttpHeaders.LOCATION);
                 assertThat(body(response).has("id")).isFalse();
             }
+        }
+
+    }
+
+    @Nested
+    @DisplayName("Rule 2: Must start open and with a zero balance")
+    class Rule2 {
+
+        // "No postings" and the counter-example move to the booking story, see the spec.
+        @Test
+        @DisplayName("The one where Anna opens a EUR account, looks at it straight away, and sees it open with a balance of "
+                + "0.00 EUR and no postings.")
+        void startsOpenWithAZeroBalance() {
+            String anna = UUID.randomUUID().toString();
+
+            MvcTestResult response = openAccount(anna, "EUR");
+
+            assertThat(response).hasStatus(201);
+            JsonNode account = getAccount(anna, body(response).required("id").asString());
+            assertThat(account.path("status").asString()).isEqualTo("OPEN");
+            assertThat(account.required("currency").asString()).isEqualTo("EUR");
+            assertThat(account.required("ledgerBalanceMinor").longValue()).isEqualTo(0L);
+            assertThat(account.required("availableBalanceMinor").longValue()).isEqualTo(0L);
         }
 
     }

@@ -37,11 +37,14 @@ As a bank customer, I want to open an account in a chosen currency and see its b
 - Example: The one where Anna opens a EUR account, looks at it straight away, and sees it open with a balance of 0.00 EUR and no postings.
 - Counter-example: The one where Anna already holds 100.00 EUR in another account. Her new EUR account still starts at 0.00 EUR, and the
   first account keeps its 100.00 EUR.
+- Decided: two checks move to the booking story, because they need bookings and posting history: that a new account has no postings, and the
+  whole counter-example. Until then, the acceptance test for this rule covers the open status and the 0.00 EUR balance.
 
 ## Rule 3: Must belong to the customer who opens it
 
 - Example: The one where Anna opens an account and becomes its owner. The owner is taken from her verified identity, never from the request.
 - Counter-example: The one where Anna already has a EUR account and opens a second one. Both exist, each with its own balance.
+- Counter-example: The one where someone who is not signed in asks to open an account. It is refused, and no account is created.
 - Decided (Q3): customers register and sign in with their email through a ready-made identity provider (Keycloak, in Docker Compose). Our
   services never handle passwords: they check the signed token and read the customer id from it. Keycloak and registration are a separate
   story; until then `ledger-service` checks locally signed test tokens.

@@ -9,4 +9,9 @@ public record Account(UUID id, Money balance) {
 		return new Account(UUID.randomUUID(), new Money(0, currency));
 	}
 
+	/** Always open: accounts cannot be closed yet. */
+	public AccountStatus status() {
+		return new AccountStatus.Open();
+	}
+
 }

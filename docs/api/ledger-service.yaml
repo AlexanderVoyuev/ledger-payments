@@ -75,7 +75,7 @@ components:
   schemas:
     Account:
       type: object
-      required: [id, currency, ledgerBalanceMinor, availableBalanceMinor]
+      required: [id, currency, status, ledgerBalanceMinor, availableBalanceMinor]
       properties:
         id:
           type: string
@@ -83,6 +83,9 @@ components:
         currency:
           type: string
           enum: [EUR, USD]
+        status:
+          type: string
+          enum: [OPEN]
         ledgerBalanceMinor:
           description: Sum of all postings, in minor units
           type: integer

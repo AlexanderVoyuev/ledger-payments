@@ -27,12 +27,13 @@ paths:
 | 200 / 201 | query / create |
 | 202 | transfer still PENDING |
 | 400 | validation |
+| 401 | not signed in: no token, or an invalid one |
 | 403 | missing scope |
 | 404 | not found |
 | 409 | state conflict |
 | 422 | business rejection |
 
-- Errors are RFC 9457 `ProblemDetail` (`application/problem+json`) plus `code` and `traceId`. Codes: `VALIDATION_FAILED`,
+- Errors are RFC 9457 `ProblemDetail` (`application/problem+json`) plus `code` and `traceId`. Codes: `VALIDATION_FAILED`, `UNAUTHENTICATED`,
   `ACCOUNT_NOT_FOUND`, `ACCOUNT_CLOSED`, `ACCOUNT_NOT_EMPTY`, `CURRENCY_MISMATCH`, `INSUFFICIENT_FUNDS`, `IDEMPOTENCY_KEY_REUSED`,
   `TRANSFER_NOT_FOUND`, `TRANSFER_NOT_REVERSIBLE`.
 - Domain exceptions are mapped to HTTP here and nowhere else. Never swallow an exception or leak infrastructure details.
