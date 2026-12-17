@@ -45,6 +45,12 @@ As a bank customer, I want to open an account in a chosen currency and see its b
 - Example: The one where Anna opens an account and becomes its owner. The owner is taken from her verified identity, never from the request.
 - Counter-example: The one where Anna already has a EUR account and opens a second one. Both exist, each with its own balance.
 - Counter-example: The one where someone who is not signed in asks to open an account. It is refused, and no account is created.
+- Counter-example: The one where someone asks to open an account with an invalid token: expired, or not signed by our identity provider.
+  It is refused in the same way as someone who is not signed in, and no account is created.
+- Counter-example: The one where someone asks to open an account with a token that is validly signed but carries no customer id. It is
+  refused in the same way as someone who is not signed in, and no account is created.
+- Counter-example: The one where someone asks to open an account with a token that is validly signed but whose customer id is not a UUID,
+  such as "anna". It is refused in the same way as someone who is not signed in, and no account is created.
 - Decided (Q3): customers register and sign in with their email through a ready-made identity provider (Keycloak, in Docker Compose). Our
   services never handle passwords: they check the signed token and read the customer id from it. Keycloak and registration are a separate
   story; until then `ledger-service` checks locally signed test tokens.
@@ -54,8 +60,8 @@ As a bank customer, I want to open an account in a chosen currency and see its b
 | Who asks | Account | Outcome |
 |---|---|---|
 | Anna | her own | shown: currency, status, balance |
-| Boris | Anna's | "account not found" |
-| Boris | does not exist | "account not found", the same answer as above |
+| John | Anna's | "account not found" |
+| John | does not exist | "account not found", the same answer as above |
 
 - Decided (Q4): another customer's account is "not found", so account ids cannot be probed. Finding a customer by name or email is a separate
   story, and must never show their accounts or balances.
@@ -73,7 +79,7 @@ Anna first sent key K1 to open a EUR account, and account A1 was opened.
 | Anna, K1, USD | refused: key already used for another request |
 | Anna, K1, EUR, more than 24 hours later | second account opened; the key is no longer remembered |
 | Anna, K2, EUR | second account opened |
-| Boris, K1, EUR | account opened for Boris; keys are separate per customer |
+| John, K1, EUR | account opened for John; keys are separate per customer |
 | Anna, no key, EUR | refused, no account created |
 
 - Example: The one where Anna's first request and its retry arrive at the same moment. One account is opened, and both get the same answer.

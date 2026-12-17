@@ -5,6 +5,7 @@ import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.UnsupportedC
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -31,6 +32,11 @@ class ApiExceptionHandler {
 	@ExceptionHandler
 	ProblemDetail unsupportedCurrency(UnsupportedCurrencyException ex) {
 		return validationFailed(ex.getMessage());
+	}
+
+	@ExceptionHandler
+	ProblemDetail unauthenticated(AuthenticationException ex) {
+		return problem(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Sign in to use this API");
 	}
 
 	@ExceptionHandler

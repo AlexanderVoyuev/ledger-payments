@@ -20,8 +20,8 @@ class GetAccountService implements GetAccountUseCase {
 
 	@Override
 	@Transactional(readOnly = true)
-	public Optional<Account> get(UUID id) {
-		return accounts.findById(id);
+	public Optional<Account> get(UUID id, UUID customerId) {
+		return accounts.findById(id).filter(account -> account.isOwnedBy(customerId));
 	}
 
 }

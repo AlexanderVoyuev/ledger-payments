@@ -3,13 +3,17 @@ package io.github.alexandervoyuev.ledgerpayments.ledger.acceptance;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.UUID;
+import java.util.stream.Stream;
 
+import io.github.alexandervoyuev.ledgerpayments.ledger.TestTokens;
 import io.github.alexandervoyuev.ledgerpayments.ledger.TestcontainersConfiguration;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -95,6 +99,146 @@ class OpenAccountIT {
 
     }
 
+    @Nested
+    @DisplayName("Rule 3: Must belong to the customer who opens it")
+    class Rule3 {
+
+        // The API has no owner field: the owner is the customer who can read the account.
+        @Test
+        @DisplayName("The one where Anna opens an account and becomes its owner. The owner is taken from her verified identity, "
+                + "never from the request.")
+        void belongsToTheSignedInCustomer() {
+            String anna = UUID.randomUUID().toString();
+            String john = UUID.randomUUID().toString();
+
+            MvcTestResult response = mvc.post().uri("/api/v1/accounts")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestTokens.tokenFor(anna))
+                    .header("Idempotency-Key", UUID.randomUUID().toString())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""
+                            {"currency": "EUR", "ownerId": "%s"}""".formatted(john))
+                    .exchange();
+
+            assertThat(response).hasStatus(201);
+            String accountId = body(response).required("id").asString();
+            assertThat(getAccount(anna, accountId).required("id").asString()).isEqualTo(accountId);
+            MvcTestResult readByJohn = requestAccount(john, accountId);
+            assertThat(readByJohn).hasStatus(404);
+            assertThat(body(readByJohn).path("code").asString()).isEqualTo("ACCOUNT_NOT_FOUND");
+        }
+
+        // Balances that differ need bookings, so until then both are 0.00 EUR.
+        @Test
+        @DisplayName("The one where Anna already has a EUR account and opens a second one. Both exist, each with its own balance.")
+        void opensASecondAccountInTheSameCurrency() {
+            String anna = UUID.randomUUID().toString();
+            MvcTestResult first = openAccount(anna, "EUR");
+            assertThat(first).hasStatus(201);
+
+            MvcTestResult second = openAccount(anna, "EUR");
+
+            assertThat(second).hasStatus(201);
+            String firstId = body(first).required("id").asString();
+            String secondId = body(second).required("id").asString();
+            assertThat(secondId).isNotEqualTo(firstId);
+            JsonNode firstAccount = getAccount(anna, firstId);
+            assertThat(firstAccount.required("id").asString()).isEqualTo(firstId);
+            assertThat(firstAccount.required("currency").asString()).isEqualTo("EUR");
+            assertThat(firstAccount.required("ledgerBalanceMinor").longValue()).isEqualTo(0L);
+            JsonNode secondAccount = getAccount(anna, secondId);
+            assertThat(secondAccount.required("id").asString()).isEqualTo(secondId);
+            assertThat(secondAccount.required("currency").asString()).isEqualTo("EUR");
+            assertThat(secondAccount.required("ledgerBalanceMinor").longValue()).isEqualTo(0L);
+        }
+
+        @Test
+        @DisplayName("The one where someone who is not signed in asks to open an account. It is refused, and no account is created.")
+        void refusesSomeoneWhoIsNotSignedIn() {
+            MvcTestResult response = mvc.post().uri("/api/v1/accounts")
+                    .header("Idempotency-Key", UUID.randomUUID().toString())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""
+                            {"currency": "EUR"}""")
+                    .exchange();
+
+            assertThat(response).hasStatus(401);
+            assertThat(body(response).path("code").asString()).isEqualTo("UNAUTHENTICATED");
+            assertThat(response).doesNotContainHeader(HttpHeaders.LOCATION);
+            assertThat(body(response).has("id")).isFalse();
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("invalidTokens")
+        @DisplayName("The one where someone asks to open an account with an invalid token: expired, or not signed by our "
+                + "identity provider. It is refused in the same way as someone who is not signed in, and no account is created.")
+        void refusesAnInvalidToken(String token) {
+            MvcTestResult response = mvc.post().uri("/api/v1/accounts")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                    .header("Idempotency-Key", UUID.randomUUID().toString())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""
+                            {"currency": "EUR"}""")
+                    .exchange();
+
+            assertThat(response).hasStatus(401);
+            assertThat(body(response).path("code").asString()).isEqualTo("UNAUTHENTICATED");
+            assertThat(response).doesNotContainHeader(HttpHeaders.LOCATION);
+            assertThat(body(response).has("id")).isFalse();
+        }
+
+        static Stream<Named<String>> invalidTokens() {
+            String anna = UUID.randomUUID().toString();
+            return Stream.of(
+                    Named.of("expired", TestTokens.expiredTokenFor(anna)),
+                    Named.of("not signed by our identity provider", TestTokens.tokenSignedByAnotherKeyFor(anna)));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("tokensWithoutACustomerId")
+        @DisplayName("The one where someone asks to open an account with a token that is validly signed but carries no "
+                + "customer id. It is refused in the same way as someone who is not signed in, and no account is created.")
+        void refusesATokenWithoutACustomerId(String token) {
+            MvcTestResult response = mvc.post().uri("/api/v1/accounts")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                    .header("Idempotency-Key", UUID.randomUUID().toString())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""
+                            {"currency": "EUR"}""")
+                    .exchange();
+
+            assertThat(response).hasStatus(401);
+            assertThat(body(response).path("code").asString()).isEqualTo("UNAUTHENTICATED");
+            assertThat(response).doesNotContainHeader(HttpHeaders.LOCATION);
+            assertThat(body(response).has("id")).isFalse();
+        }
+
+        static Stream<Named<String>> tokensWithoutACustomerId() {
+            return Stream.of(
+                    Named.of("no customer id", TestTokens.tokenWithoutCustomerId()),
+                    Named.of("an empty customer id", TestTokens.tokenFor("")));
+        }
+
+        @Test
+        @DisplayName("The one where someone asks to open an account with a token that is validly signed but whose customer id "
+                + "is not a UUID, such as \"anna\". It is refused in the same way as someone who is not signed in, and no "
+                + "account is created.")
+        void refusesACustomerIdThatIsNotAUuid() {
+            MvcTestResult response = mvc.post().uri("/api/v1/accounts")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestTokens.tokenFor("anna"))
+                    .header("Idempotency-Key", UUID.randomUUID().toString())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""
+                            {"currency": "EUR"}""")
+                    .exchange();
+
+            assertThat(response).hasStatus(401);
+            assertThat(body(response).path("code").asString()).isEqualTo("UNAUTHENTICATED");
+            assertThat(response).doesNotContainHeader(HttpHeaders.LOCATION);
+            assertThat(body(response).has("id")).isFalse();
+        }
+
+    }
+
     private MvcTestResult openAccount(String customerId, String currency) {
         String request = currency == null ? "{}" : """
                 {"currency": "%s"}""".formatted(currency);
@@ -107,11 +251,15 @@ class OpenAccountIT {
     }
 
     private JsonNode getAccount(String customerId, String accountId) {
-        MvcTestResult response = mvc.get().uri("/api/v1/accounts/{id}", accountId)
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestTokens.tokenFor(customerId))
-                .exchange();
+        MvcTestResult response = requestAccount(customerId, accountId);
         assertThat(response).hasStatus(200);
         return body(response);
+    }
+
+    private MvcTestResult requestAccount(String customerId, String accountId) {
+        return mvc.get().uri("/api/v1/accounts/{id}", accountId)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestTokens.tokenFor(customerId))
+                .exchange();
     }
 
     private JsonNode body(MvcTestResult response) {

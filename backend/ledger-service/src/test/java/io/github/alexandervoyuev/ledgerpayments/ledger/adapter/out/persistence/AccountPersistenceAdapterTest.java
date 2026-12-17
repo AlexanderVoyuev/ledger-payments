@@ -2,6 +2,8 @@ package io.github.alexandervoyuev.ledgerpayments.ledger.adapter.out.persistence;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.UUID;
+
 import io.github.alexandervoyuev.ledgerpayments.ledger.TestcontainersConfiguration;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Account;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Currency;
@@ -16,6 +18,8 @@ import org.springframework.context.annotation.Import;
 @Import({ TestcontainersConfiguration.class, AccountPersistenceAdapter.class })
 class AccountPersistenceAdapterTest {
 
+	private static final UUID ANNA = UUID.fromString("6d2a9f31-4c8e-4b07-9e15-3a7c0d8b2f64");
+
 	private final AccountPersistenceAdapter accounts;
 
 	private final TestEntityManager entityManager;
@@ -28,7 +32,7 @@ class AccountPersistenceAdapterTest {
 
 	@Test
 	void readsBackAnOpenedAccountWithAZeroBalance() {
-		Account opened = Account.open(Currency.EUR);
+		Account opened = Account.open(ANNA, Currency.EUR);
 
 		accounts.save(opened);
 		entityManager.flush();
@@ -42,16 +46,16 @@ class AccountPersistenceAdapterTest {
 
 	@Test
 	void neverChangesTheCurrencyOfAStoredAccount() {
-		Account opened = Account.open(Currency.EUR);
+		Account opened = Account.open(ANNA, Currency.EUR);
 		accounts.save(opened);
 		entityManager.flush();
 		entityManager.clear();
 
-		accounts.save(new Account(opened.id(), new Money(0L, Currency.USD)));
+		accounts.save(new Account(opened.id(), ANNA, new Money(0L, Currency.USD)));
 		entityManager.flush();
 		entityManager.clear();
 
-		assertThat(accounts.findById(opened.id())).contains(new Account(opened.id(), new Money(0L, Currency.EUR)));
+		assertThat(accounts.findById(opened.id())).contains(new Account(opened.id(), ANNA, new Money(0L, Currency.EUR)));
 	}
 
 }

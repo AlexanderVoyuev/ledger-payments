@@ -6,9 +6,11 @@ info:
     Describes only what the code implements.
 
     Not built yet:
-    - JWT validation and scopes
+    - Scopes
     - Idempotency-Key handling
     - `traceId` in error bodies
+security:
+  - customerToken: []
 paths:
   /api/v1/accounts:
     post:
@@ -42,6 +44,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "401":
+          description: No customer token, an invalid one, or one without a UUID customer id (`UNAUTHENTICATED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
   /api/v1/accounts/{id}:
     get:
       summary: Read an account and its balance
@@ -65,13 +73,25 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "401":
+          description: No customer token, an invalid one, or one without a UUID customer id (`UNAUTHENTICATED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         "404":
-          description: No such account (`ACCOUNT_NOT_FOUND`)
+          description: No such account, or it belongs to another customer; the two look the same (`ACCOUNT_NOT_FOUND`)
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
 components:
+  securitySchemes:
+    customerToken:
+      description: Signed customer token; the customer id is its `sub` claim
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   schemas:
     Account:
       type: object
@@ -109,4 +129,4 @@ components:
           type: string
         code:
           type: string
-          enum: [VALIDATION_FAILED, ACCOUNT_NOT_FOUND]
+          enum: [VALIDATION_FAILED, UNAUTHENTICATED, ACCOUNT_NOT_FOUND]

@@ -1,5 +1,7 @@
 package io.github.alexandervoyuev.ledgerpayments.ledger.application.service;
 
+import java.util.UUID;
+
 import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.OpenAccountUseCase;
 import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.out.AccountRepository;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Account;
@@ -18,8 +20,8 @@ class OpenAccountService implements OpenAccountUseCase {
 
 	@Override
 	@Transactional
-	public Account open(Currency currency) {
-		Account account = Account.open(currency);
+	public Account open(UUID ownerId, Currency currency) {
+		Account account = Account.open(ownerId, currency);
 		accounts.save(account);
 		return account;
 	}

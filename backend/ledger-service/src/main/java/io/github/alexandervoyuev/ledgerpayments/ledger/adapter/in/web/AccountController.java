@@ -10,6 +10,8 @@ import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountNotFo
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Currency;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -31,15 +33,23 @@ class AccountController {
 	}
 
 	@PostMapping
-	ResponseEntity<AccountResponse> open(@Valid @RequestBody OpenAccountRequest request) {
-		Account account = openAccount.open(Currency.of(request.currency()));
+	ResponseEntity<AccountResponse> open(@AuthenticationPrincipal Jwt customer,
+			@Valid @RequestBody OpenAccountRequest request) {
+		Account account = openAccount.open(customerId(customer), Currency.of(request.currency()));
 		return ResponseEntity.created(URI.create("/api/v1/accounts/" + account.id()))
 			.body(AccountResponse.from(account));
 	}
 
 	@GetMapping("/{id}")
-	AccountResponse get(@PathVariable UUID id) {
-		return getAccount.get(id).map(AccountResponse::from).orElseThrow(() -> new AccountNotFoundException(id));
+	AccountResponse get(@AuthenticationPrincipal Jwt customer, @PathVariable UUID id) {
+		return getAccount.get(id, customerId(customer))
+			.map(AccountResponse::from)
+			.orElseThrow(() -> new AccountNotFoundException(id));
+	}
+
+	/** {@link SecurityConfiguration} lets only a token whose customer id is a UUID through. */
+	private static UUID customerId(Jwt customer) {
+		return UUID.fromString(customer.getSubject());
 	}
 
 }

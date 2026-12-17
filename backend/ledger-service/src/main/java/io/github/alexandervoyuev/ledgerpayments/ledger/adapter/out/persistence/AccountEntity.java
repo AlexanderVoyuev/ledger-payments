@@ -19,6 +19,9 @@ class AccountEntity {
 	@Id
 	private UUID id;
 
+	@Column(updatable = false)
+	private UUID ownerId;
+
 	@Enumerated(EnumType.STRING)
 	@Column(updatable = false)
 	private Currency currency;
@@ -31,11 +34,12 @@ class AccountEntity {
 
 	AccountEntity(Account account) {
 		this.id = account.id();
+		this.ownerId = account.ownerId();
 		this.currency = account.balance().currency();
 	}
 
 	Account toDomain() {
-		return new Account(id, new Money(balanceMinor, currency));
+		return new Account(id, ownerId, new Money(balanceMinor, currency));
 	}
 
 }
