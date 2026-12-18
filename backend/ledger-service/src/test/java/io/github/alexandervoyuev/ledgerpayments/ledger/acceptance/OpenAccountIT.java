@@ -239,6 +239,60 @@ class OpenAccountIT {
 
     }
 
+    @Nested
+    @DisplayName("Rule 4: Must show an account and its balance only to its owner")
+    class Rule4 {
+
+        // Anna's account has had no bookings, so its balance is 0.00 EUR.
+        @ParameterizedTest(name = "{0} asks for {1}: {2}")
+        @CsvSource(delimiter = '|', textBlock = """
+                # who asks | account        | outcome
+                Anna       | her own        | shown
+                John       | Anna's         | account not found
+                # the same answer as above
+                John       | does not exist | account not found
+                """)
+        void showsAnAccountOnlyToItsOwner(String whoAsks, String account, String outcome) {
+            String anna = UUID.randomUUID().toString();
+            String john = UUID.randomUUID().toString();
+            MvcTestResult opened = openAccount(anna, "EUR");
+            assertThat(opened).hasStatus(201);
+            String annasAccount = body(opened).required("id").asString();
+            String asker = switch (whoAsks) {
+                case "Anna" -> anna;
+                case "John" -> john;
+                default -> throw new IllegalArgumentException(whoAsks);
+            };
+            String accountId = switch (account) {
+                case "her own", "Anna's" -> annasAccount;
+                case "does not exist" -> UUID.randomUUID().toString();
+                default -> throw new IllegalArgumentException(account);
+            };
+
+            MvcTestResult response = requestAccount(asker, accountId);
+
+            if (outcome.equals("shown")) {
+                assertThat(response).hasStatus(200);
+                JsonNode shown = body(response);
+                assertThat(shown.required("id").asString()).isEqualTo(annasAccount);
+                assertThat(shown.required("currency").asString()).isEqualTo("EUR");
+                assertThat(shown.required("status").asString()).isEqualTo("OPEN");
+                assertThat(shown.required("ledgerBalanceMinor").longValue()).isEqualTo(0L);
+                assertThat(shown.required("availableBalanceMinor").longValue()).isEqualTo(0L);
+            } else {
+                assertThat(response).hasStatus(404);
+                JsonNode problem = body(response);
+                assertThat(problem.path("code").asString()).isEqualTo("ACCOUNT_NOT_FOUND");
+                // Only the id the caller sent may differ, so an existing account cannot be told from a missing one.
+                assertThat(problem.path("detail").asString()).isEqualTo("Account " + accountId + " was not found");
+                assertThat(problem.has("currency")).isFalse();
+                assertThat(problem.has("ledgerBalanceMinor")).isFalse();
+                assertThat(problem.has("availableBalanceMinor")).isFalse();
+            }
+        }
+
+    }
+
     private MvcTestResult openAccount(String customerId, String currency) {
         String request = currency == null ? "{}" : """
                 {"currency": "%s"}""".formatted(currency);
