@@ -71,7 +71,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "422":
-          description: The customer already used this Idempotency-Key for another request (`IDEMPOTENCY_KEY_REUSED`)
+          description: >-
+            The customer already used this Idempotency-Key for another request (`IDEMPOTENCY_KEY_REUSED`), or already holds 5
+            open accounts in the currency, the limit (`ACCOUNT_LIMIT_REACHED`)
           content:
             application/problem+json:
               schema:
@@ -155,4 +157,4 @@ components:
           type: string
         code:
           type: string
-          enum: [VALIDATION_FAILED, UNAUTHENTICATED, ACCOUNT_NOT_FOUND, IDEMPOTENCY_KEY_REUSED]
+          enum: [VALIDATION_FAILED, UNAUTHENTICATED, ACCOUNT_NOT_FOUND, IDEMPOTENCY_KEY_REUSED, ACCOUNT_LIMIT_REACHED]

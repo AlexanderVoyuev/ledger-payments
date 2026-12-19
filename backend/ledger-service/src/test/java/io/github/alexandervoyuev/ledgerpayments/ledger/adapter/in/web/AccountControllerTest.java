@@ -13,6 +13,7 @@ import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.OpenA
 import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.OpenAccountResult.Replayed;
 import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.OpenAccountUseCase;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Account;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountLimitReachedException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Currency;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.IdempotencyKeyReusedException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Money;
@@ -107,6 +108,25 @@ class AccountControllerTest {
 
 		assertThat(response).hasStatus(422).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
 		assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("IDEMPOTENCY_KEY_REUSED");
+	}
+
+	@Test
+	void refusesAnAccountOverTheLimit() {
+		given(openAccount.open(UUID.fromString(ANNA), "b9d3f5a7-1c2e-4d84-a6f0-5e8c2b4d9a17", Currency.EUR))
+			.willThrow(new AccountLimitReachedException(Currency.EUR, 5));
+
+		MvcTestResult response = mvc.post().uri("/api/v1/accounts")
+			.header("Idempotency-Key", "b9d3f5a7-1c2e-4d84-a6f0-5e8c2b4d9a17")
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{"currency": "EUR"}""")
+			.with(signedInAs(ANNA))
+			.exchange();
+
+		assertThat(response).hasStatus(422).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+		assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("ACCOUNT_LIMIT_REACHED");
+		assertThat(response).bodyJson().extractingPath("$.detail")
+			.isEqualTo("A customer may hold at most 5 open EUR accounts");
 	}
 
 	@Test

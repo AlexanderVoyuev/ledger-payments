@@ -13,6 +13,7 @@ import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.out.Acco
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Account;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountRequest;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Currency;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.service.AccountLimit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,7 +43,8 @@ class OpenAccountService implements OpenAccountUseCase {
 
 	/**
 	 * Saves the request before its account, in the same transaction, so a retry finds both or neither. When a request
-	 * with the same key saved it in the meantime, this one opens nothing and is answered as its repeat.
+	 * with the same key saved it in the meantime, this one opens nothing and is answered as its repeat. A request over
+	 * the account limit is refused, and the rollback forgets its key.
 	 */
 	private OpenAccountResult openNew(UUID ownerId, String idempotencyKey, Currency currency, Instant receivedAt) {
 		Account account = Account.open(ownerId, currency);
@@ -50,6 +52,7 @@ class OpenAccountService implements OpenAccountUseCase {
 			return repeatOf(requests.find(ownerId, idempotencyKey, AccountRequest.rememberedAfter(receivedAt))
 				.orElseThrow(), currency);
 		}
+		AccountLimit.allowAnother(currency, accounts.lockAndCountOpen(ownerId, currency));
 		accounts.save(account);
 		return new Opened(account);
 	}

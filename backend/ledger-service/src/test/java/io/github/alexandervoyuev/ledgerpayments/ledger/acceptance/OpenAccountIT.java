@@ -440,6 +440,98 @@ class OpenAccountIT {
 
     }
 
+    @Nested
+    @DisplayName("Rule 6: Must not let a customer exceed their account limit")
+    class Rule6 {
+
+        // The default limit is 5 accounts per currency. Closing is out of scope, so every account Anna opened is open.
+        @ParameterizedTest(name = "{0} EUR and {1} USD open, requests {2}: {3}")
+        @CsvSource(delimiter = '|', textBlock = """
+                # open EUR | open USD | request | outcome
+                4          | 0        | EUR     | opened
+                # at the limit
+                5          | 0        | EUR     | refused
+                # the limit is per currency
+                5          | 0        | USD     | opened
+                """)
+        void keepsACustomerWithinTheAccountLimit(int openEur, int openUsd, String request, String outcome) {
+            String anna = UUID.randomUUID().toString();
+            openAccounts(anna, "EUR", openEur);
+            openAccounts(anna, "USD", openUsd);
+
+            MvcTestResult response = openAccount(anna, request);
+
+            if (outcome.equals("opened")) {
+                assertThat(response).hasStatus(201);
+                JsonNode account = getAccount(anna, body(response).required("id").asString());
+                assertThat(account.required("currency").asString()).isEqualTo(request);
+                assertThat(account.required("status").asString()).isEqualTo("OPEN");
+                assertThat(account.required("ledgerBalanceMinor").longValue()).isEqualTo(0L);
+            } else {
+                assertAccountLimitReached(response);
+            }
+        }
+
+        @Test
+        @DisplayName("The one where Anna has 4 EUR accounts and sends two different requests for EUR at the same moment. One is "
+                + "opened and the other is refused.")
+        void opensOnlyOneOfTwoRequestsAtTheSameMomentForTheLastPlace() throws Exception {
+            String anna = UUID.randomUUID().toString();
+            openAccounts(anna, "EUR", 4);
+            CyclicBarrier sameMoment = new CyclicBarrier(2);
+            Callable<MvcTestResult> send = () -> {
+                sameMoment.await(10, TimeUnit.SECONDS);
+                return openAccount(anna, UUID.randomUUID().toString(), "EUR");
+            };
+            MvcTestResult one;
+            MvcTestResult other;
+
+            try (ExecutorService clients = Executors.newVirtualThreadPerTaskExecutor()) {
+                Future<MvcTestResult> oneSent = clients.submit(send);
+                Future<MvcTestResult> otherSent = clients.submit(send);
+                one = oneSent.get(30, TimeUnit.SECONDS);
+                other = otherSent.get(30, TimeUnit.SECONDS);
+            }
+
+            MvcTestResult opened = one.getResponse().getStatus() == 201 ? one : other;
+            MvcTestResult refused = opened == one ? other : one;
+            assertThat(opened).hasStatus(201);
+            assertThat(getAccount(anna, body(opened).required("id").asString()).required("currency").asString())
+                    .isEqualTo("EUR");
+            assertAccountLimitReached(refused);
+        }
+
+        @Test
+        @DisplayName("The one where Anna has 5 EUR accounts and retries the request that opened the fifth, with the same key. "
+                + "She gets the first response again, not a refusal.")
+        void repeatsTheFirstResponseToARetryAtTheLimit() {
+            String anna = UUID.randomUUID().toString();
+            openAccounts(anna, "EUR", 4);
+            String fifthKey = UUID.randomUUID().toString();
+            MvcTestResult fifth = openAccount(anna, fifthKey, "EUR");
+            assertThat(fifth).hasStatus(201).doesNotContainHeader(REPLAYED);
+
+            MvcTestResult retry = openAccount(anna, fifthKey, "EUR");
+
+            assertThat(retry).hasStatus(201).hasHeader(REPLAYED, "true")
+                    .hasHeader(HttpHeaders.LOCATION, fifth.getResponse().getHeader(HttpHeaders.LOCATION));
+            assertThat(body(retry)).isEqualTo(body(fifth));
+        }
+
+        private void openAccounts(String customerId, String currency, int count) {
+            for (int i = 0; i < count; i++) {
+                assertThat(openAccount(customerId, currency)).hasStatus(201);
+            }
+        }
+
+        private void assertAccountLimitReached(MvcTestResult response) {
+            assertThat(response).hasStatus(422).doesNotContainHeader(HttpHeaders.LOCATION);
+            assertThat(body(response).path("code").asString()).isEqualTo("ACCOUNT_LIMIT_REACHED");
+            assertThat(body(response).has("id")).isFalse();
+        }
+
+    }
+
     private MvcTestResult openAccount(String customerId, String currency) {
         return openAccount(customerId, UUID.randomUUID().toString(), currency);
     }

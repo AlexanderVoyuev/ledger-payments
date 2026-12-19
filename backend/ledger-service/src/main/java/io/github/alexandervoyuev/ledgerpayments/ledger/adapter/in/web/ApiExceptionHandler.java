@@ -1,5 +1,6 @@
 package io.github.alexandervoyuev.ledgerpayments.ledger.adapter.in.web;
 
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountLimitReachedException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountNotFoundException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.IdempotencyKeyReusedException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.UnsupportedCurrencyException;
@@ -60,6 +61,11 @@ class ApiExceptionHandler {
 	@ExceptionHandler
 	ProblemDetail idempotencyKeyReused(IdempotencyKeyReusedException ex) {
 		return problem(HttpStatus.UNPROCESSABLE_CONTENT, "IDEMPOTENCY_KEY_REUSED", ex.getMessage());
+	}
+
+	@ExceptionHandler
+	ProblemDetail accountLimitReached(AccountLimitReachedException ex) {
+		return problem(HttpStatus.UNPROCESSABLE_CONTENT, "ACCOUNT_LIMIT_REACHED", ex.getMessage());
 	}
 
 	private static ProblemDetail validationFailed(String detail) {

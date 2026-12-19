@@ -46,6 +46,13 @@ class GetAccountServiceTest {
 			return Optional.ofNullable(accounts.get(id));
 		}
 
+		@Override
+		public long lockAndCountOpen(UUID ownerId, Currency currency) {
+			return accounts.values().stream()
+				.filter(account -> account.isOwnedBy(ownerId) && account.balance().currency() == currency)
+				.count();
+		}
+
 	}
 
 }
