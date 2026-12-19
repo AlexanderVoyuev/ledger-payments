@@ -1,10 +1,17 @@
 package io.github.alexandervoyuev.ledgerpayments.ledger.application.service;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.util.UUID;
 
+import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.OpenAccountResult;
+import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.OpenAccountResult.Opened;
+import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.OpenAccountResult.Replayed;
 import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.OpenAccountUseCase;
 import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.out.AccountRepository;
+import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.out.AccountRequestRepository;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Account;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountRequest;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Currency;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,16 +21,41 @@ class OpenAccountService implements OpenAccountUseCase {
 
 	private final AccountRepository accounts;
 
-	OpenAccountService(AccountRepository accounts) {
+	private final AccountRequestRepository requests;
+
+	private final Clock clock;
+
+	OpenAccountService(AccountRepository accounts, AccountRequestRepository requests, Clock clock) {
 		this.accounts = accounts;
+		this.requests = requests;
+		this.clock = clock;
 	}
 
 	@Override
 	@Transactional
-	public Account open(UUID ownerId, Currency currency) {
+	public OpenAccountResult open(UUID ownerId, String idempotencyKey, Currency currency) {
+		Instant receivedAt = clock.instant();
+		return requests.find(ownerId, idempotencyKey, AccountRequest.rememberedAfter(receivedAt))
+			.<OpenAccountResult>map(request -> repeatOf(request, currency))
+			.orElseGet(() -> openNew(ownerId, idempotencyKey, currency, receivedAt));
+	}
+
+	/**
+	 * Saves the request before its account, in the same transaction, so a retry finds both or neither. When a request
+	 * with the same key saved it in the meantime, this one opens nothing and is answered as its repeat.
+	 */
+	private OpenAccountResult openNew(UUID ownerId, String idempotencyKey, Currency currency, Instant receivedAt) {
 		Account account = Account.open(ownerId, currency);
+		if (!requests.save(new AccountRequest(ownerId, idempotencyKey, currency, account.id(), receivedAt))) {
+			return repeatOf(requests.find(ownerId, idempotencyKey, AccountRequest.rememberedAfter(receivedAt))
+				.orElseThrow(), currency);
+		}
 		accounts.save(account);
-		return account;
+		return new Opened(account);
+	}
+
+	private static Replayed repeatOf(AccountRequest request, Currency currency) {
+		return new Replayed(request.answerRepeat(currency));
 	}
 
 }

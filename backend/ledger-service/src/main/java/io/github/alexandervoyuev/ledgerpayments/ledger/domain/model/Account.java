@@ -14,7 +14,12 @@ public record Account(UUID id, UUID ownerId, Money balance) {
 	}
 
 	public static Account open(UUID ownerId, Currency currency) {
-		return new Account(UUID.randomUUID(), ownerId, new Money(0, currency));
+		return opened(UUID.randomUUID(), ownerId, currency);
+	}
+
+	/** Account {@code id} as it was when it was opened: with a zero balance, because opening moves no money. */
+	public static Account opened(UUID id, UUID ownerId, Currency currency) {
+		return new Account(id, ownerId, new Money(0, currency));
 	}
 
 	/** Always open: accounts cannot be closed yet. */

@@ -2,8 +2,18 @@ package io.github.alexandervoyuev.ledgerpayments.ledger.acceptance;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
+
+import io.github.alexandervoyuev.ledgerpayments.ledger.TestClock;
+import io.github.alexandervoyuev.ledgerpayments.ledger.TestClock.MovableClock;
 
 import io.github.alexandervoyuev.ledgerpayments.ledger.TestTokens;
 import io.github.alexandervoyuev.ledgerpayments.ledger.TestcontainersConfiguration;
@@ -30,16 +40,23 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import({ TestcontainersConfiguration.class, TestTokens.class })
+@Import({ TestcontainersConfiguration.class, TestTokens.class, TestClock.class })
 class OpenAccountIT {
+
+    private static final String IDEMPOTENCY_KEY = "Idempotency-Key";
+
+    private static final String REPLAYED = "Idempotent-Replayed";
 
     private final MockMvcTester mvc;
 
     private final JsonMapper json;
 
-    OpenAccountIT(@Autowired MockMvcTester mvc, @Autowired JsonMapper json) {
+    private final MovableClock clock;
+
+    OpenAccountIT(@Autowired MockMvcTester mvc, @Autowired JsonMapper json, @Autowired MovableClock clock) {
         this.mvc = mvc;
         this.json = json;
+        this.clock = clock;
     }
 
     @Nested
@@ -293,15 +310,160 @@ class OpenAccountIT {
 
     }
 
+    @Nested
+    @DisplayName("Rule 5: Must open at most one account per request key and customer")
+    class Rule5 {
+
+        // Before every row, Anna first sent key K1 to open a EUR account, and account A1 was opened. Keys are fresh for
+        // every row, because nothing rolls back. The API cannot list accounts yet, so "still only A1" is shown by the
+        // repeat answering with A1.
+        @ParameterizedTest(name = "{0}, {1}, {2}, {3} later: {4}")
+        @CsvSource(delimiter = '|', textBlock = """
+                # customer | key       | currency | later   | outcome
+                # a retry, for example after a lost response
+                Anna       | K1        | EUR      | PT0S    | first response again
+                Anna       | K1        | USD      | PT0S    | refused: key already used
+                # just more than 24 hours later: the key is no longer remembered
+                Anna       | K1        | EUR      | PT24H1S | opened
+                Anna       | K2        | EUR      | PT0S    | opened
+                # keys are separate per customer
+                John       | K1        | EUR      | PT0S    | opened
+                Anna       | none      | EUR      | PT0S    | refused: no key
+                # a blank key is refused in the same way as no key
+                Anna       | empty     | EUR      | PT0S    | refused: no key
+                Anna       | spaces    | EUR      | PT0S    | refused: no key
+                # the longest key allowed, and one character more
+                Anna       | 255 chars | EUR      | PT0S    | opened
+                Anna       | 256 chars | EUR      | PT0S    | refused: no key
+                """)
+        void opensAtMostOneAccountPerKeyAndCustomer(String customer, String key, String currency, Duration later,
+                String outcome) {
+            String anna = UUID.randomUUID().toString();
+            String john = UUID.randomUUID().toString();
+            String k1 = UUID.randomUUID().toString();
+            MvcTestResult first = openAccount(anna, k1, "EUR");
+            assertThat(first).hasStatus(201).doesNotContainHeader(REPLAYED);
+            String a1 = body(first).required("id").asString();
+            String sender = switch (customer) {
+                case "Anna" -> anna;
+                case "John" -> john;
+                default -> throw new IllegalArgumentException(customer);
+            };
+            String sentKey = switch (key) {
+                case "K1" -> k1;
+                case "K2" -> UUID.randomUUID().toString();
+                case "none" -> null;
+                case "empty" -> "";
+                case "spaces" -> "   ";
+                case "255 chars" -> keyOfLength(255);
+                case "256 chars" -> keyOfLength(256);
+                default -> throw new IllegalArgumentException(key);
+            };
+            clock.moveForward(later);
+
+            MvcTestResult next = openAccount(sender, sentKey, currency);
+
+            switch (outcome) {
+                case "first response again" -> {
+                    assertThat(next).hasStatus(201).hasHeader(REPLAYED, "true")
+                            .hasHeader(HttpHeaders.LOCATION, first.getResponse().getHeader(HttpHeaders.LOCATION));
+                    assertThat(body(next)).isEqualTo(body(first));
+                    assertThat(body(next).required("id").asString()).isEqualTo(a1);
+                }
+                case "refused: key already used" -> {
+                    assertThat(next).hasStatus(422).doesNotContainHeader(HttpHeaders.LOCATION);
+                    assertThat(body(next).path("code").asString()).isEqualTo("IDEMPOTENCY_KEY_REUSED");
+                    assertThat(body(next).has("id")).isFalse();
+                }
+                case "opened" -> {
+                    assertThat(next).hasStatus(201).doesNotContainHeader(REPLAYED);
+                    String opened = body(next).required("id").asString();
+                    assertThat(opened).isNotEqualTo(a1);
+                    JsonNode account = getAccount(sender, opened);
+                    assertThat(account.required("currency").asString()).isEqualTo(currency);
+                    assertThat(account.required("ledgerBalanceMinor").longValue()).isEqualTo(0L);
+                }
+                case "refused: no key" -> {
+                    assertThat(next).hasStatus(400).doesNotContainHeader(HttpHeaders.LOCATION);
+                    assertThat(body(next).path("code").asString()).isEqualTo("VALIDATION_FAILED");
+                    assertThat(body(next).has("id")).isFalse();
+                }
+                default -> throw new IllegalArgumentException(outcome);
+            }
+        }
+
+        @Test
+        @DisplayName("The one where Anna's first request and its retry arrive at the same moment. One account is opened, and "
+                + "both get the same answer.")
+        void opensOneAccountForARequestAndItsRetryAtTheSameMoment() throws Exception {
+            String anna = UUID.randomUUID().toString();
+            String key = UUID.randomUUID().toString();
+            CyclicBarrier sameMoment = new CyclicBarrier(2);
+            Callable<MvcTestResult> send = () -> {
+                sameMoment.await(10, TimeUnit.SECONDS);
+                return openAccount(anna, key, "EUR");
+            };
+            MvcTestResult first;
+            MvcTestResult retry;
+
+            try (ExecutorService clients = Executors.newVirtualThreadPerTaskExecutor()) {
+                Future<MvcTestResult> firstSent = clients.submit(send);
+                Future<MvcTestResult> retrySent = clients.submit(send);
+                first = firstSent.get(30, TimeUnit.SECONDS);
+                retry = retrySent.get(30, TimeUnit.SECONDS);
+            }
+
+            // Two opened accounts would have two different ids.
+            assertThat(first).hasStatus(201);
+            assertThat(retry).hasStatus(201);
+            assertThat(body(retry).required("id").asString()).isEqualTo(body(first).required("id").asString());
+            assertThat(body(retry)).isEqualTo(body(first));
+        }
+
+        @Test
+        @DisplayName("The one where Anna sends K3 for GBP and is refused, then sends K3 for EUR. The account is opened, because "
+                + "an invalid request does not use up its key.")
+        void doesNotUseUpTheKeyOfARefusedRequest() {
+            String anna = UUID.randomUUID().toString();
+            String k3 = UUID.randomUUID().toString();
+            MvcTestResult refused = openAccount(anna, k3, "GBP");
+            assertThat(refused).hasStatus(400);
+            assertThat(body(refused).path("code").asString()).isEqualTo("VALIDATION_FAILED");
+
+            MvcTestResult opened = openAccount(anna, k3, "EUR");
+
+            assertThat(opened).hasStatus(201).doesNotContainHeader(REPLAYED);
+            JsonNode account = getAccount(anna, body(opened).required("id").asString());
+            assertThat(account.required("currency").asString()).isEqualTo("EUR");
+            assertThat(account.required("ledgerBalanceMinor").longValue()).isEqualTo(0L);
+        }
+
+    }
+
     private MvcTestResult openAccount(String customerId, String currency) {
+        return openAccount(customerId, UUID.randomUUID().toString(), currency);
+    }
+
+    /** Sends no {@code Idempotency-Key} header when {@code idempotencyKey} is null. */
+    private MvcTestResult openAccount(String customerId, String idempotencyKey, String currency) {
         String request = currency == null ? "{}" : """
                 {"currency": "%s"}""".formatted(currency);
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(TestTokens.tokenFor(customerId));
+        if (idempotencyKey != null) {
+            headers.set(IDEMPOTENCY_KEY, idempotencyKey);
+        }
         return mvc.post().uri("/api/v1/accounts")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestTokens.tokenFor(customerId))
-                .header("Idempotency-Key", UUID.randomUUID().toString())
+                .headers(headers)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(request)
                 .exchange();
+    }
+
+    /** A new key, unique like every other: a random UUID padded to {@code length} characters. */
+    private static String keyOfLength(int length) {
+        String key = UUID.randomUUID() + "k".repeat(length);
+        return key.substring(0, length);
     }
 
     private JsonNode getAccount(String customerId, String accountId) {

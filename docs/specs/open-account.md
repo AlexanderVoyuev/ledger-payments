@@ -77,16 +77,21 @@ Anna first sent key K1 to open a EUR account, and account A1 was opened.
 |---|---|
 | Anna, K1, EUR (a retry, for example after a lost response) | first response again, marked as a repeat; still only A1 |
 | Anna, K1, USD | refused: key already used for another request |
+| Anna, K1, EUR, exactly 24 hours later | second account opened; the key is forgotten at 24 hours |
 | Anna, K1, EUR, more than 24 hours later | second account opened; the key is no longer remembered |
 | Anna, K2, EUR | second account opened |
 | John, K1, EUR | account opened for John; keys are separate per customer |
 | Anna, no key, EUR | refused, no account created |
+| Anna, a blank key (empty or only spaces), EUR | refused in the same way as no key, no account created |
+| Anna, a new key of 255 characters, EUR | account opened; 255 is the longest key allowed |
+| Anna, a new key of 256 characters, EUR | refused in the same way as no key, no account created |
 
 - Example: The one where Anna's first request and its retry arrive at the same moment. One account is opened, and both get the same answer.
 - Counter-example: The one where Anna sends K3 for GBP and is refused, then sends K3 for EUR. The account is opened, because an invalid
   request does not use up its key.
 - Decided (Q6): a refused request does not use up its key.
-- Decided (Q7): a key is remembered for 24 hours.
+- Decided (Q7): a key is remembered for 24 hours. It is forgotten exactly 24 hours after the request that used it, so a request that
+  arrives exactly 24 hours later is a new request.
 - Decided (Q8): `ledger-service` keeps its own key store for account requests, saved in the same transaction as the account.
 
 ## Rule 6: Must not let a customer exceed their account limit
