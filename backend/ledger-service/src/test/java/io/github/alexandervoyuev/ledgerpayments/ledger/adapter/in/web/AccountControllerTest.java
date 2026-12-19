@@ -9,11 +9,16 @@ import java.util.Optional;
 import java.util.UUID;
 
 import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.GetAccountUseCase;
+import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.OpenAccountResult.Opened;
+import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.OpenAccountResult.Replayed;
 import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.OpenAccountUseCase;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Account;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Currency;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.IdempotencyKeyReusedException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Money;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -51,8 +56,8 @@ class AccountControllerTest {
 	@Test
 	void returnsTheIdAndLocationOfTheOpenedAccount() {
 		UUID id = UUID.fromString("3f2b8a54-0c1d-4e6f-9a7b-5d8e1c2f4a60");
-		given(openAccount.open(UUID.fromString(ANNA), Currency.EUR))
-			.willReturn(new Account(id, UUID.fromString(ANNA), new Money(0L, Currency.EUR)));
+		given(openAccount.open(UUID.fromString(ANNA), "c1a9e0b7-52d4-4f0a-8b36-7e4d2f9a1c58", Currency.EUR))
+			.willReturn(new Opened(new Account(id, UUID.fromString(ANNA), new Money(0L, Currency.EUR))));
 
 		MvcTestResult response = mvc.post().uri("/api/v1/accounts")
 			.header("Idempotency-Key", "c1a9e0b7-52d4-4f0a-8b36-7e4d2f9a1c58")
@@ -65,6 +70,43 @@ class AccountControllerTest {
 		assertThat(response).hasStatus(201)
 			.hasHeader("Location", "/api/v1/accounts/3f2b8a54-0c1d-4e6f-9a7b-5d8e1c2f4a60");
 		assertThat(response).bodyJson().extractingPath("$.id").isEqualTo("3f2b8a54-0c1d-4e6f-9a7b-5d8e1c2f4a60");
+	}
+
+	@Test
+	void answersARetryWithTheFirstResponseMarkedAsARepeat() {
+		UUID id = UUID.fromString("a4c7e1f9-2b5d-4e83-9f06-7d1b3c8e5a92");
+		given(openAccount.open(UUID.fromString(ANNA), "f2d8b4a6-9c1e-4f73-a5b0-3e7c9d1f8b24", Currency.EUR))
+			.willReturn(new Replayed(new Account(id, UUID.fromString(ANNA), new Money(0L, Currency.EUR))));
+
+		MvcTestResult response = mvc.post().uri("/api/v1/accounts")
+			.header("Idempotency-Key", "f2d8b4a6-9c1e-4f73-a5b0-3e7c9d1f8b24")
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{"currency": "EUR"}""")
+			.with(signedInAs(ANNA))
+			.exchange();
+
+		assertThat(response).hasStatus(201)
+			.hasHeader("Idempotent-Replayed", "true")
+			.hasHeader("Location", "/api/v1/accounts/a4c7e1f9-2b5d-4e83-9f06-7d1b3c8e5a92");
+		assertThat(response).bodyJson().extractingPath("$.id").isEqualTo("a4c7e1f9-2b5d-4e83-9f06-7d1b3c8e5a92");
+	}
+
+	@Test
+	void refusesAKeyAlreadyUsedForAnotherRequest() {
+		given(openAccount.open(UUID.fromString(ANNA), "e5b1c8d2-3f4a-4b6c-9d7e-8f0a1b2c3d4e", Currency.USD))
+			.willThrow(new IdempotencyKeyReusedException());
+
+		MvcTestResult response = mvc.post().uri("/api/v1/accounts")
+			.header("Idempotency-Key", "e5b1c8d2-3f4a-4b6c-9d7e-8f0a1b2c3d4e")
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{"currency": "USD"}""")
+			.with(signedInAs(ANNA))
+			.exchange();
+
+		assertThat(response).hasStatus(422).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+		assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("IDEMPOTENCY_KEY_REUSED");
 	}
 
 	@Test
@@ -136,6 +178,51 @@ class AccountControllerTest {
 
 		assertThat(response).hasStatus(401).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
 		assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("UNAUTHENTICATED");
+		verifyNoInteractions(openAccount);
+	}
+
+	@Test
+	void refusesToOpenAnAccountWithoutAnIdempotencyKey() {
+		MvcTestResult response = mvc.post().uri("/api/v1/accounts")
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{"currency": "EUR"}""")
+			.with(signedInAs(ANNA))
+			.exchange();
+
+		assertThat(response).hasStatus(400).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+		assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("VALIDATION_FAILED");
+		verifyNoInteractions(openAccount);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "", "   " })
+	void refusesToOpenAnAccountWithABlankIdempotencyKey(String blankKey) {
+		MvcTestResult response = mvc.post().uri("/api/v1/accounts")
+			.header("Idempotency-Key", blankKey)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{"currency": "EUR"}""")
+			.with(signedInAs(ANNA))
+			.exchange();
+
+		assertThat(response).hasStatus(400).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+		assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("VALIDATION_FAILED");
+		verifyNoInteractions(openAccount);
+	}
+
+	@Test
+	void refusesToOpenAnAccountWithAnIdempotencyKeyLongerThan255Characters() {
+		MvcTestResult response = mvc.post().uri("/api/v1/accounts")
+			.header("Idempotency-Key", "k".repeat(256))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{"currency": "EUR"}""")
+			.with(signedInAs(ANNA))
+			.exchange();
+
+		assertThat(response).hasStatus(400).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+		assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("VALIDATION_FAILED");
 		verifyNoInteractions(openAccount);
 	}
 

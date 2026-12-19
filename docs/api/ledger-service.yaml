@@ -7,7 +7,6 @@ info:
 
     Not built yet:
     - Scopes
-    - Idempotency-Key handling
     - `traceId` in error bodies
 security:
   - customerToken: []
@@ -15,6 +14,17 @@ paths:
   /api/v1/accounts:
     post:
       summary: Open an account
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: >-
+            A unique value the client creates for one intended request and sends again on every retry; never blank. Keys are
+            separate per customer and remembered for 24 hours
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
       requestBody:
         required: true
         content:
@@ -28,24 +38,40 @@ paths:
                   examples: [EUR]
       responses:
         "201":
-          description: The account is open
+          description: >-
+            The account is open. A retry with the same Idempotency-Key and the same body gets the first response again,
+            marked as a repeat, and opens no other account
           headers:
             Location:
               description: Path of the new account
               schema:
                 type: string
+            Idempotent-Replayed:
+              description: "`true` when this is the first response sent again to a retry; absent otherwise"
+              schema:
+                type: string
+                enum: ["true"]
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Account"
         "400":
-          description: The body is not valid JSON, or the currency is missing or not supported (`VALIDATION_FAILED`)
+          description: >-
+            The Idempotency-Key header is missing, blank or longer than 255 characters, the body is not valid JSON, or the currency is
+            missing or not supported
+            (`VALIDATION_FAILED`)
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
         "401":
           description: No customer token, an invalid one, or one without a UUID customer id (`UNAUTHENTICATED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: The customer already used this Idempotency-Key for another request (`IDEMPOTENCY_KEY_REUSED`)
           content:
             application/problem+json:
               schema:
@@ -129,4 +155,4 @@ components:
           type: string
         code:
           type: string
-          enum: [VALIDATION_FAILED, UNAUTHENTICATED, ACCOUNT_NOT_FOUND]
+          enum: [VALIDATION_FAILED, UNAUTHENTICATED, ACCOUNT_NOT_FOUND, IDEMPOTENCY_KEY_REUSED]
