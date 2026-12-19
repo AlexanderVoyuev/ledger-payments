@@ -6,7 +6,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -17,6 +19,7 @@ import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.OpenA
 import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.out.AccountRepository;
 import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.out.AccountRequestRepository;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Account;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountLimitReachedException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountRequest;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Currency;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.IdempotencyKeyReusedException;
@@ -68,6 +71,18 @@ class OpenAccountServiceTest {
 		assertThat(accounts.ids()).isEmpty();
 	}
 
+	@Test
+	void refusesASixthAccountInACurrencyAndOpensNothing() {
+		List<UUID> opened = new ArrayList<>();
+		for (int i = 1; i <= 5; i++) {
+			opened.add(service.open(ANNA, "K" + i, Currency.EUR).account().id());
+		}
+
+		assertThatThrownBy(() -> service.open(ANNA, "K6", Currency.EUR))
+			.isInstanceOf(AccountLimitReachedException.class);
+		assertThat(accounts.ids()).containsExactlyInAnyOrderElementsOf(opened);
+	}
+
 	/** Stands in for the database, so the test checks the service and not a mock's script. */
 	private static final class InMemoryAccounts implements AccountRepository {
 
@@ -81,6 +96,13 @@ class OpenAccountServiceTest {
 		@Override
 		public Optional<Account> findById(UUID id) {
 			return Optional.ofNullable(accounts.get(id));
+		}
+
+		@Override
+		public long lockAndCountOpen(UUID ownerId, Currency currency) {
+			return accounts.values().stream()
+				.filter(account -> account.isOwnedBy(ownerId) && account.balance().currency() == currency)
+				.count();
 		}
 
 		Iterable<UUID> ids() {

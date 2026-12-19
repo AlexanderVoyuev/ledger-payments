@@ -190,7 +190,7 @@ Verify coverage, service boundaries, no AI smells. Update CLAUDE.md or the match
 
 ## Status (2026-12-19)
 
-`docs/specs/open-account.md` is agreed: rules 1 to 3 and 5 of 7 are implemented, except the rule 2 checks that wait for bookings. Reading an
+`docs/specs/open-account.md` is agreed: rules 1 to 3, 5 and 6 of 7 are implemented, except the rule 2 checks that wait for bookings. Reading an
 account already shows it only to its owner (part of rule 4), because rule 3's owner example needs it. Nothing else is built yet. Update this section when a spec or rule changes state.
 
 Not in the build yet; add each with the first code that needs it: Kafka and the outbox, `events-contract`, Resilience4j,
