@@ -21,13 +21,14 @@ public record AccountRequest(UUID customerId, String idempotencyKey, Currency cu
 
 	/**
 	 * The first answer again, for a repeat of this request: the account as this request opened it, whatever bookings
-	 * changed since. A request for another currency with the same key is another request, and is refused.
+	 * changed since, and default if the {@code stored} account is. A request for another currency with the same key is
+	 * another request, and is refused.
 	 */
-	public Account answerRepeat(Currency requested) {
+	public Account answerRepeat(Currency requested, Account stored) {
 		if (requested != currency) {
 			throw new IdempotencyKeyReusedException();
 		}
-		return Account.opened(accountId, customerId, currency);
+		return Account.opened(accountId, customerId, currency, stored.isDefault());
 	}
 
 }

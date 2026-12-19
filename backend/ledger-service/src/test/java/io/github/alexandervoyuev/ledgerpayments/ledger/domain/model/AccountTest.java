@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class AccountTest {
 
@@ -15,7 +17,7 @@ class AccountTest {
 
 	@Test
 	void belongsOnlyToTheCustomerWhoOpensIt() {
-		Account account = Account.open(ANNA, Currency.EUR);
+		Account account = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0);
 
 		assertThat(account.isOwnedBy(ANNA)).isTrue();
 		assertThat(account.isOwnedBy(JOHN)).isFalse();
@@ -24,13 +26,21 @@ class AccountTest {
 	@Test
 	void cannotExistWithoutAnOwner() {
 		assertThatNullPointerException()
-			.isThrownBy(() -> new Account(UUID.randomUUID(), null, new Money(0L, Currency.EUR)))
+			.isThrownBy(() -> new Account(UUID.randomUUID(), null, new Money(0L, Currency.EUR), true))
 			.withMessage("An account must have an owner");
+	}
+
+	@ParameterizedTest(name = "{0} open in the currency before: default {1}")
+	@CsvSource({ "0, true", "1, false" })
+	void becomesTheDefaultOnlyAsTheFirstAccountInItsCurrency(long openInCurrency, boolean isDefault) {
+		Account account = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, openInCurrency);
+
+		assertThat(account.isDefault()).isEqualTo(isDefault);
 	}
 
 	@Test
 	void startsOpen() {
-		Account account = Account.open(ANNA, Currency.EUR);
+		Account account = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0);
 
 		assertThat(account.status()).isEqualTo(new AccountStatus.Open());
 	}

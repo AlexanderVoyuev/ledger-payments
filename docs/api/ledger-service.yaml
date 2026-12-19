@@ -123,7 +123,7 @@ components:
   schemas:
     Account:
       type: object
-      required: [id, currency, status, ledgerBalanceMinor, availableBalanceMinor]
+      required: [id, currency, status, ledgerBalanceMinor, availableBalanceMinor, isDefault]
       properties:
         id:
           type: string
@@ -142,6 +142,11 @@ components:
           description: Ledger balance minus active holds, in minor units
           type: integer
           format: int64
+        isDefault:
+          description: >-
+            Whether this is the customer's default account in its currency, where money sent to them by name or email
+            arrives. Their first account in a currency becomes the default there.
+          type: boolean
     Problem:
       description: RFC 9457 problem details
       type: object

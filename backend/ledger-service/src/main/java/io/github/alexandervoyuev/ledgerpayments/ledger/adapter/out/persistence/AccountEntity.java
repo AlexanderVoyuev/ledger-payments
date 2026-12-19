@@ -29,6 +29,9 @@ class AccountEntity {
 	@Column(insertable = false, updatable = false)
 	private long balanceMinor;
 
+	@Column(updatable = false)
+	private boolean isDefault;
+
 	protected AccountEntity() {
 	}
 
@@ -36,10 +39,11 @@ class AccountEntity {
 		this.id = account.id();
 		this.ownerId = account.ownerId();
 		this.currency = account.balance().currency();
+		this.isDefault = account.isDefault();
 	}
 
 	Account toDomain() {
-		return new Account(id, ownerId, new Money(balanceMinor, currency));
+		return new Account(id, ownerId, new Money(balanceMinor, currency), isDefault);
 	}
 
 }

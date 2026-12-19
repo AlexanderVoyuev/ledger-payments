@@ -1,6 +1,7 @@
 package io.github.alexandervoyuev.ledgerpayments.ledger.adapter.out.persistence;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.UUID;
 
@@ -32,7 +33,7 @@ class AccountPersistenceAdapterTest {
 
 	@Test
 	void readsBackAnOpenedAccountWithAZeroBalance() {
-		Account opened = Account.open(ANNA, Currency.EUR);
+		Account opened = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0);
 
 		accounts.save(opened);
 		entityManager.flush();
@@ -46,16 +47,27 @@ class AccountPersistenceAdapterTest {
 
 	@Test
 	void neverChangesTheCurrencyOfAStoredAccount() {
-		Account opened = Account.open(ANNA, Currency.EUR);
+		Account opened = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0);
 		accounts.save(opened);
 		entityManager.flush();
 		entityManager.clear();
 
-		accounts.save(new Account(opened.id(), ANNA, new Money(0L, Currency.USD)));
+		accounts.save(new Account(opened.id(), ANNA, new Money(0L, Currency.USD), true));
 		entityManager.flush();
 		entityManager.clear();
 
-		assertThat(accounts.findById(opened.id())).contains(new Account(opened.id(), ANNA, new Money(0L, Currency.EUR)));
+		assertThat(accounts.findById(opened.id())).contains(new Account(opened.id(), ANNA, new Money(0L, Currency.EUR), true));
+	}
+
+	@Test
+	void refusesASecondDefaultAccountForTheSameCustomerAndCurrency() {
+		accounts.save(Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0));
+		entityManager.flush();
+
+		accounts.save(new Account(UUID.randomUUID(), ANNA, new Money(0L, Currency.EUR), true));
+
+		assertThatThrownBy(entityManager::flush).rootCause()
+			.hasMessageContaining("duplicate key value violates unique constraint \"account_one_default_per_currency\"");
 	}
 
 }

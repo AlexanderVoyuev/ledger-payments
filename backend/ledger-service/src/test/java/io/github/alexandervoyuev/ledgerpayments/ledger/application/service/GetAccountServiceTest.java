@@ -24,7 +24,7 @@ class GetAccountServiceTest {
 
 	@Test
 	void showsAnAccountOnlyToItsOwner() {
-		Account annas = Account.open(ANNA, Currency.EUR);
+		Account annas = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0);
 		accounts.save(annas);
 
 		assertThat(service.get(annas.id(), ANNA)).contains(annas);

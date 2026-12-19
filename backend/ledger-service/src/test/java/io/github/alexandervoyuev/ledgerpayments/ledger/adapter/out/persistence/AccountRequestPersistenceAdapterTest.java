@@ -43,7 +43,7 @@ class AccountRequestPersistenceAdapterTest {
 
 	@Test
 	void remembersWhichAccountACustomersKeyOpened() {
-		Account opened = Account.open(ANNA, Currency.EUR);
+		Account opened = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0);
 		accounts.save(opened);
 
 		requests.save(new AccountRequest(ANNA, "K1", Currency.EUR, opened.id(), NOW));
@@ -57,8 +57,8 @@ class AccountRequestPersistenceAdapterTest {
 
 	@Test
 	void keepsTheFirstRequestSavedUnderACustomersKey() {
-		Account first = Account.open(ANNA, Currency.EUR);
-		Account second = Account.open(ANNA, Currency.USD);
+		Account first = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0);
+		Account second = Account.open(UUID.randomUUID(), ANNA, Currency.USD, 0);
 		accounts.save(first);
 		accounts.save(second);
 		assertThat(requests.save(new AccountRequest(ANNA, "K1", Currency.EUR, first.id(), NOW))).isTrue();
@@ -74,8 +74,8 @@ class AccountRequestPersistenceAdapterTest {
 
 	@Test
 	void forgetsARequestReceivedMoreThan24HoursAgoSoItsKeyOpensANewAccount() {
-		Account first = Account.open(ANNA, Currency.EUR);
-		Account second = Account.open(ANNA, Currency.EUR);
+		Account first = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0);
+		Account second = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 1);
 		accounts.save(first);
 		accounts.save(second);
 		// 24 hours and 1 second before NOW
@@ -93,8 +93,8 @@ class AccountRequestPersistenceAdapterTest {
 
 	@Test
 	void forgetsARequestExactly24HoursAfterItWasReceived() {
-		Account first = Account.open(ANNA, Currency.EUR);
-		Account second = Account.open(ANNA, Currency.EUR);
+		Account first = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0);
+		Account second = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 1);
 		accounts.save(first);
 		accounts.save(second);
 		// exactly 24 hours before NOW

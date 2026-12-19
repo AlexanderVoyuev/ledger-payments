@@ -532,6 +532,68 @@ class OpenAccountIT {
 
     }
 
+    @Nested
+    @DisplayName("Rule 7: Must make a customer's first account in a currency their default for that currency")
+    class Rule7 {
+
+        // The API shows the default as "isDefault" on the account, decided while writing this test.
+        @Test
+        @DisplayName("The one where Anna opens her first EUR account. It becomes her default EUR account, where money sent to "
+                + "her by name or email will arrive.")
+        void makesTheFirstAccountInACurrencyTheDefault() {
+            String anna = UUID.randomUUID().toString();
+
+            MvcTestResult response = openAccount(anna, "EUR");
+
+            assertThat(response).hasStatus(201);
+            assertThat(body(response).required("isDefault").booleanValue()).isTrue();
+            JsonNode account = getAccount(anna, body(response).required("id").asString());
+            assertThat(account.required("currency").asString()).isEqualTo("EUR");
+            assertThat(account.required("isDefault").booleanValue()).isTrue();
+        }
+
+        @Test
+        @DisplayName("The one where Anna, who has a default EUR account, opens her first USD account. It becomes her default for "
+                + "USD, and the EUR default stays the same.")
+        void makesTheFirstAccountInAnotherCurrencyItsDefault() {
+            String anna = UUID.randomUUID().toString();
+            MvcTestResult eur = openAccount(anna, "EUR");
+            assertThat(eur).hasStatus(201);
+            String eurId = body(eur).required("id").asString();
+            assertThat(getAccount(anna, eurId).required("isDefault").booleanValue()).isTrue();
+
+            MvcTestResult usd = openAccount(anna, "USD");
+
+            assertThat(usd).hasStatus(201);
+            JsonNode usdAccount = getAccount(anna, body(usd).required("id").asString());
+            assertThat(usdAccount.required("currency").asString()).isEqualTo("USD");
+            assertThat(usdAccount.required("isDefault").booleanValue()).isTrue();
+            JsonNode eurAccount = getAccount(anna, eurId);
+            assertThat(eurAccount.required("currency").asString()).isEqualTo("EUR");
+            assertThat(eurAccount.required("isDefault").booleanValue()).isTrue();
+        }
+
+        @Test
+        @DisplayName("The one where Anna opens a second EUR account. The first one stays the default.")
+        void keepsTheFirstAccountAsTheDefault() {
+            String anna = UUID.randomUUID().toString();
+            MvcTestResult first = openAccount(anna, "EUR");
+            assertThat(first).hasStatus(201);
+            String firstId = body(first).required("id").asString();
+
+            MvcTestResult second = openAccount(anna, "EUR");
+
+            assertThat(second).hasStatus(201);
+            assertThat(body(second).required("isDefault").booleanValue()).isFalse();
+            JsonNode secondAccount = getAccount(anna, body(second).required("id").asString());
+            assertThat(secondAccount.required("currency").asString()).isEqualTo("EUR");
+            assertThat(secondAccount.required("isDefault").booleanValue()).isFalse();
+            JsonNode firstAccount = getAccount(anna, firstId);
+            assertThat(firstAccount.required("isDefault").booleanValue()).isTrue();
+        }
+
+    }
+
     private MvcTestResult openAccount(String customerId, String currency) {
         return openAccount(customerId, UUID.randomUUID().toString(), currency);
     }
