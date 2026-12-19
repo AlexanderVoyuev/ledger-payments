@@ -118,3 +118,5 @@ The default limit is 5 accounts per currency.
   stays the same.
 - Counter-example: The one where Anna opens a second EUR account. The first one stays the default.
 - Decided (Q10): the default is chosen automatically, not by the customer.
+- Decided: an account shows whether it is the customer's default in its currency as `isDefault`, in the response to opening it and
+  to reading it.

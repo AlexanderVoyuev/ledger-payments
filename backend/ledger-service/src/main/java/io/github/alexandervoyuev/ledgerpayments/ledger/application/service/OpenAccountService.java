@@ -47,18 +47,21 @@ class OpenAccountService implements OpenAccountUseCase {
 	 * the account limit is refused, and the rollback forgets its key.
 	 */
 	private OpenAccountResult openNew(UUID ownerId, String idempotencyKey, Currency currency, Instant receivedAt) {
-		Account account = Account.open(ownerId, currency);
-		if (!requests.save(new AccountRequest(ownerId, idempotencyKey, currency, account.id(), receivedAt))) {
+		UUID accountId = UUID.randomUUID();
+		if (!requests.save(new AccountRequest(ownerId, idempotencyKey, currency, accountId, receivedAt))) {
 			return repeatOf(requests.find(ownerId, idempotencyKey, AccountRequest.rememberedAfter(receivedAt))
 				.orElseThrow(), currency);
 		}
-		AccountLimit.allowAnother(currency, accounts.lockAndCountOpen(ownerId, currency));
+		long openInCurrency = accounts.lockAndCountOpen(ownerId, currency);
+		AccountLimit.allowAnother(currency, openInCurrency);
+		Account account = Account.open(accountId, ownerId, currency, openInCurrency);
 		accounts.save(account);
 		return new Opened(account);
 	}
 
-	private static Replayed repeatOf(AccountRequest request, Currency currency) {
-		return new Replayed(request.answerRepeat(currency));
+	/** A saved request always has its account: both are committed in one transaction. */
+	private Replayed repeatOf(AccountRequest request, Currency currency) {
+		return new Replayed(request.answerRepeat(currency, accounts.findById(request.accountId()).orElseThrow()));
 	}
 
 }

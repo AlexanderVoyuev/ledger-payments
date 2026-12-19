@@ -58,7 +58,7 @@ class AccountControllerTest {
 	void returnsTheIdAndLocationOfTheOpenedAccount() {
 		UUID id = UUID.fromString("3f2b8a54-0c1d-4e6f-9a7b-5d8e1c2f4a60");
 		given(openAccount.open(UUID.fromString(ANNA), "c1a9e0b7-52d4-4f0a-8b36-7e4d2f9a1c58", Currency.EUR))
-			.willReturn(new Opened(new Account(id, UUID.fromString(ANNA), new Money(0L, Currency.EUR))));
+			.willReturn(new Opened(new Account(id, UUID.fromString(ANNA), new Money(0L, Currency.EUR), true)));
 
 		MvcTestResult response = mvc.post().uri("/api/v1/accounts")
 			.header("Idempotency-Key", "c1a9e0b7-52d4-4f0a-8b36-7e4d2f9a1c58")
@@ -77,7 +77,7 @@ class AccountControllerTest {
 	void answersARetryWithTheFirstResponseMarkedAsARepeat() {
 		UUID id = UUID.fromString("a4c7e1f9-2b5d-4e83-9f06-7d1b3c8e5a92");
 		given(openAccount.open(UUID.fromString(ANNA), "f2d8b4a6-9c1e-4f73-a5b0-3e7c9d1f8b24", Currency.EUR))
-			.willReturn(new Replayed(new Account(id, UUID.fromString(ANNA), new Money(0L, Currency.EUR))));
+			.willReturn(new Replayed(new Account(id, UUID.fromString(ANNA), new Money(0L, Currency.EUR), true)));
 
 		MvcTestResult response = mvc.post().uri("/api/v1/accounts")
 			.header("Idempotency-Key", "f2d8b4a6-9c1e-4f73-a5b0-3e7c9d1f8b24")
@@ -278,7 +278,7 @@ class AccountControllerTest {
 	@Test
 	void showsTheCurrencyAndBalanceOfAnAccount() {
 		UUID id = UUID.fromString("8c4d6e2f-1b3a-4957-8f60-2a9c7e5d3b14");
-		given(getAccount.get(id, UUID.fromString(ANNA))).willReturn(Optional.of(new Account(id, UUID.fromString(ANNA), new Money(5000L, Currency.EUR))));
+		given(getAccount.get(id, UUID.fromString(ANNA))).willReturn(Optional.of(new Account(id, UUID.fromString(ANNA), new Money(5000L, Currency.EUR), true)));
 
 		MvcTestResult response = mvc.get().uri("/api/v1/accounts/{id}", id)
 			.with(signedInAs(ANNA))
@@ -291,7 +291,8 @@ class AccountControllerTest {
 				  "currency": "EUR",
 				  "status": "OPEN",
 				  "ledgerBalanceMinor": 5000,
-				  "availableBalanceMinor": 5000
+				  "availableBalanceMinor": 5000,
+				  "isDefault": true
 				}""");
 	}
 

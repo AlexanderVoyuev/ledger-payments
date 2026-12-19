@@ -47,7 +47,7 @@ class OpenAccountServiceTest {
 
 		OpenAccountResult retry = service.open(ANNA, "K1", Currency.EUR);
 
-		assertThat(retry).isEqualTo(new Replayed(new Account(a1, ANNA, new Money(0L, Currency.EUR))));
+		assertThat(retry).isEqualTo(new Replayed(new Account(a1, ANNA, new Money(0L, Currency.EUR), true)));
 		assertThat(accounts.ids()).containsExactly(a1);
 	}
 
@@ -63,12 +63,14 @@ class OpenAccountServiceTest {
 	@Test
 	void answersARetryThatArrivesWhileTheFirstRequestIsOpeningWithTheFirstAccount() {
 		UUID a1 = UUID.fromString("c3e9a7b1-5d2f-4a86-b0c4-9e1f7d3a5b28");
+		// The first request saves its key and its account in one transaction.
+		accounts.save(Account.open(a1, ANNA, Currency.EUR, 0));
 		requests.savedMeanwhile(new AccountRequest(ANNA, "K1", Currency.EUR, a1, NOW));
 
 		OpenAccountResult retry = service.open(ANNA, "K1", Currency.EUR);
 
-		assertThat(retry).isEqualTo(new Replayed(new Account(a1, ANNA, new Money(0L, Currency.EUR))));
-		assertThat(accounts.ids()).isEmpty();
+		assertThat(retry).isEqualTo(new Replayed(new Account(a1, ANNA, new Money(0L, Currency.EUR), true)));
+		assertThat(accounts.ids()).containsExactly(a1);
 	}
 
 	@Test
