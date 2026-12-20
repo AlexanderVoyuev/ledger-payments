@@ -5,15 +5,21 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
+import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.CloseAccountResult;
+import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.CloseAccountUseCase;
 import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.GetAccountUseCase;
 import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.OpenAccountResult.Opened;
 import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.OpenAccountResult.Replayed;
 import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.OpenAccountUseCase;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Account;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountClosedException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountLimitReachedException;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountNotEmptyException;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountStatus;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Currency;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.IdempotencyKeyReusedException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Money;
@@ -50,6 +56,9 @@ class AccountControllerTest {
 	@MockitoBean
 	private GetAccountUseCase getAccount;
 
+	@MockitoBean
+	private CloseAccountUseCase closeAccount;
+
 	AccountControllerTest(@Autowired MockMvcTester mvc) {
 		this.mvc = mvc;
 	}
@@ -58,7 +67,7 @@ class AccountControllerTest {
 	void returnsTheIdAndLocationOfTheOpenedAccount() {
 		UUID id = UUID.fromString("3f2b8a54-0c1d-4e6f-9a7b-5d8e1c2f4a60");
 		given(openAccount.open(UUID.fromString(ANNA), "c1a9e0b7-52d4-4f0a-8b36-7e4d2f9a1c58", Currency.EUR))
-			.willReturn(new Opened(new Account(id, UUID.fromString(ANNA), new Money(0L, Currency.EUR), true)));
+			.willReturn(new Opened(new Account(id, UUID.fromString(ANNA), new Money(0L, Currency.EUR), true, Instant.parse("2026-12-20T09:00:00Z"))));
 
 		MvcTestResult response = mvc.post().uri("/api/v1/accounts")
 			.header("Idempotency-Key", "c1a9e0b7-52d4-4f0a-8b36-7e4d2f9a1c58")
@@ -77,7 +86,7 @@ class AccountControllerTest {
 	void answersARetryWithTheFirstResponseMarkedAsARepeat() {
 		UUID id = UUID.fromString("a4c7e1f9-2b5d-4e83-9f06-7d1b3c8e5a92");
 		given(openAccount.open(UUID.fromString(ANNA), "f2d8b4a6-9c1e-4f73-a5b0-3e7c9d1f8b24", Currency.EUR))
-			.willReturn(new Replayed(new Account(id, UUID.fromString(ANNA), new Money(0L, Currency.EUR), true)));
+			.willReturn(new Replayed(new Account(id, UUID.fromString(ANNA), new Money(0L, Currency.EUR), true, Instant.parse("2026-12-20T09:00:00Z"))));
 
 		MvcTestResult response = mvc.post().uri("/api/v1/accounts")
 			.header("Idempotency-Key", "f2d8b4a6-9c1e-4f73-a5b0-3e7c9d1f8b24")
@@ -278,7 +287,7 @@ class AccountControllerTest {
 	@Test
 	void showsTheCurrencyAndBalanceOfAnAccount() {
 		UUID id = UUID.fromString("8c4d6e2f-1b3a-4957-8f60-2a9c7e5d3b14");
-		given(getAccount.get(id, UUID.fromString(ANNA))).willReturn(Optional.of(new Account(id, UUID.fromString(ANNA), new Money(5000L, Currency.EUR), true)));
+		given(getAccount.get(id, UUID.fromString(ANNA))).willReturn(Optional.of(new Account(id, UUID.fromString(ANNA), new Money(5000L, Currency.EUR), true, Instant.parse("2026-12-20T09:00:00Z"))));
 
 		MvcTestResult response = mvc.get().uri("/api/v1/accounts/{id}", id)
 			.with(signedInAs(ANNA))
@@ -334,8 +343,143 @@ class AccountControllerTest {
 		assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("ACCOUNT_NOT_FOUND");
 	}
 
+	@Test
+	void showsTheClosedAccount() {
+		UUID id = UUID.fromString("5b9e2c7d-4a1f-4d63-8e05-1c7a3f9b2d48");
+		given(closeAccount.close(id, UUID.fromString(ANNA), "2c8f4a1e-7d3b-4e96-b0a5-9f1d6c3e8b27"))
+			.willReturn(new CloseAccountResult.Closed(new Account(id, UUID.fromString(ANNA), new Money(0L, Currency.EUR),
+					true, Instant.parse("2026-12-20T09:00:00Z"), new AccountStatus.Closed(Instant.parse("2026-12-20T14:30:00Z")))));
+
+		MvcTestResult response = mvc.post().uri("/api/v1/accounts/{id}/close", id)
+			.header("Idempotency-Key", "2c8f4a1e-7d3b-4e96-b0a5-9f1d6c3e8b27")
+			.with(signedInAs(ANNA))
+			.exchange();
+
+		assertThat(response).hasStatus(200);
+		assertThat(response).bodyJson().isStrictlyEqualTo("""
+				{
+				  "id": "5b9e2c7d-4a1f-4d63-8e05-1c7a3f9b2d48",
+				  "currency": "EUR",
+				  "status": "CLOSED",
+				  "closedAt": "2026-12-20T14:30:00Z",
+				  "ledgerBalanceMinor": 0,
+				  "availableBalanceMinor": 0,
+				  "isDefault": true
+				}""");
+	}
+
+	@Test
+	void marksTheFirstCloseSentAgainToARetry() {
+		UUID id = UUID.fromString("8d3f1a6c-2e9b-4c57-a4d0-7b1e5c9f3a62");
+		given(closeAccount.close(id, UUID.fromString(ANNA), "4e7b2d9a-1c6f-4a38-b5e0-3f8d6a2c9b17"))
+			.willReturn(new CloseAccountResult.Replayed(new Account(id, UUID.fromString(ANNA), new Money(0L, Currency.EUR),
+					false, Instant.parse("2026-12-20T09:00:00Z"), new AccountStatus.Closed(Instant.parse("2026-12-20T14:30:00Z")))));
+
+		MvcTestResult response = mvc.post().uri("/api/v1/accounts/{id}/close", id)
+			.header("Idempotency-Key", "4e7b2d9a-1c6f-4a38-b5e0-3f8d6a2c9b17")
+			.with(signedInAs(ANNA))
+			.exchange();
+
+		assertThat(response).hasStatus(200).hasHeader("Idempotent-Replayed", "true");
+		assertThat(response).bodyJson().isStrictlyEqualTo("""
+				{
+				  "id": "8d3f1a6c-2e9b-4c57-a4d0-7b1e5c9f3a62",
+				  "currency": "EUR",
+				  "status": "CLOSED",
+				  "closedAt": "2026-12-20T14:30:00Z",
+				  "ledgerBalanceMinor": 0,
+				  "availableBalanceMinor": 0,
+				  "isDefault": false
+				}""");
+	}
+
+	@Test
+	void refusesToCloseAnAccountThatIsNotEmpty() {
+		UUID id = UUID.fromString("9e4a7c2b-3d1f-4b85-a6e0-8c2d5f1b7a39");
+		given(closeAccount.close(id, UUID.fromString(ANNA), "6a3d9f1c-8b2e-4c74-9e15-0d7b4a2f6c83"))
+			.willThrow(new AccountNotEmptyException(id));
+
+		MvcTestResult response = mvc.post().uri("/api/v1/accounts/{id}/close", id)
+			.header("Idempotency-Key", "6a3d9f1c-8b2e-4c74-9e15-0d7b4a2f6c83")
+			.with(signedInAs(ANNA))
+			.exchange();
+
+		assertThat(response).hasStatus(422).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+		assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("ACCOUNT_NOT_EMPTY");
+		assertThat(response).bodyJson().extractingPath("$.detail")
+			.isEqualTo("Account 9e4a7c2b-3d1f-4b85-a6e0-8c2d5f1b7a39 is not empty");
+	}
+
+	@Test
+	void refusesToCloseAnAccountWithAReadOnlySignIn() {
+		UUID id = UUID.fromString("4d7b1e9a-2c6f-4a38-b5e1-9f3c8d2a7e60");
+
+		MvcTestResult response = mvc.post().uri("/api/v1/accounts/{id}/close", id)
+			.header("Idempotency-Key", "8f2c6a4e-1b9d-4e57-a3c0-6d4b2f8e1a95")
+			.with(jwt().jwt(token -> token.subject(ANNA).claim("scope", "accounts:read")))
+			.exchange();
+
+		assertThat(response).hasStatus(403).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+		assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("MISSING_PERMISSION");
+		verifyNoInteractions(closeAccount);
+	}
+
+	@Test
+	void refusesToCloseAnAccountWithoutAnIdempotencyKey() {
+		MvcTestResult response = mvc.post().uri("/api/v1/accounts/{id}/close", "6e1b4d8a-3f2c-4a97-b5d0-8c7e2f1a9b36")
+			.with(signedInAs(ANNA))
+			.exchange();
+
+		assertThat(response).hasStatus(400).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+		assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("VALIDATION_FAILED");
+		verifyNoInteractions(closeAccount);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "", "   " })
+	void refusesToCloseAnAccountWithABlankIdempotencyKey(String blankKey) {
+		MvcTestResult response = mvc.post().uri("/api/v1/accounts/{id}/close", "6e1b4d8a-3f2c-4a97-b5d0-8c7e2f1a9b36")
+			.header("Idempotency-Key", blankKey)
+			.with(signedInAs(ANNA))
+			.exchange();
+
+		assertThat(response).hasStatus(400).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+		assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("VALIDATION_FAILED");
+		verifyNoInteractions(closeAccount);
+	}
+
+	@Test
+	void refusesToCloseAnAccountWithAnIdempotencyKeyLongerThan255Characters() {
+		MvcTestResult response = mvc.post().uri("/api/v1/accounts/{id}/close", "6e1b4d8a-3f2c-4a97-b5d0-8c7e2f1a9b36")
+			.header("Idempotency-Key", "k".repeat(256))
+			.with(signedInAs(ANNA))
+			.exchange();
+
+		assertThat(response).hasStatus(400).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+		assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("VALIDATION_FAILED");
+		verifyNoInteractions(closeAccount);
+	}
+
+	@Test
+	void refusesToCloseAnAccountThatIsAlreadyClosed() {
+		UUID id = UUID.fromString("2f8d5b1e-7c3a-4e69-a0b4-6d1f9c3e5a72");
+		given(closeAccount.close(id, UUID.fromString(ANNA), "c7a3e9f1-4b2d-4d86-9e05-1f8b3d6a2c94"))
+			.willThrow(new AccountClosedException(id));
+
+		MvcTestResult response = mvc.post().uri("/api/v1/accounts/{id}/close", id)
+			.header("Idempotency-Key", "c7a3e9f1-4b2d-4d86-9e05-1f8b3d6a2c94")
+			.with(signedInAs(ANNA))
+			.exchange();
+
+		assertThat(response).hasStatus(422).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+		assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("ACCOUNT_CLOSED");
+		assertThat(response).bodyJson().extractingPath("$.detail")
+			.isEqualTo("Account 2f8d5b1e-7c3a-4e69-a0b4-6d1f9c3e5a72 is closed");
+	}
+
+	/** A customer's usual sign-in, which may read and change their accounts. */
 	private static JwtRequestPostProcessor signedInAs(String customerId) {
-		return jwt().jwt(token -> token.subject(customerId));
+		return jwt().jwt(token -> token.subject(customerId).claim("scope", "accounts:read accounts:write"));
 	}
 
 }

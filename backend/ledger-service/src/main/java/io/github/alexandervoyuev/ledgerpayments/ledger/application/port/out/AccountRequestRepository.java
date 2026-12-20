@@ -6,7 +6,10 @@ import java.util.UUID;
 
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountRequest;
 
-/** The key store for account requests, saved in the same transaction as the account the request opened. */
+/**
+ * The key store for requests to open or close an account, saved in the same transaction as the account the request
+ * opened or closed.
+ */
 public interface AccountRequestRepository {
 
 	/**

@@ -190,10 +190,11 @@ Verify coverage, service boundaries, no AI smells. Update CLAUDE.md or the match
 
 ## Status (2026-12-20)
 
-`docs/specs/open-account.md` is agreed: rules 1 to 7 are implemented, except the rule 2 checks that wait for bookings, and its two notes
-from `close-account.md` (the permission check, and "first open account"). `docs/specs/close-account.md` is agreed (2026-12-20); none of
-its rules is implemented, and its rule 3 and the checks that need money wait for bookings. Nothing else is built yet. Update this section
-when a spec or rule changes state.
+`docs/specs/open-account.md` is agreed: rules 1 to 7 are implemented, except the rule 2 checks that wait for bookings, and its note from
+`close-account.md` on the permission check; its other note ("first open account") is implemented. `docs/specs/close-account.md` is agreed
+(2026-12-20); rules 1 (the 0.00 EUR row), 2, 4, 5, 6 and 7 are implemented; its rule 3 and the checks that need money wait for bookings.
+Opening and closing share one key store, `account_request`, with a `kind`. Nothing else is built yet. Update this section when a spec or
+rule changes state.
 
 Not in the build yet; add each with the first code that needs it: Kafka and the outbox, `events-contract`, Resilience4j,
 OpenTelemetry and Jaeger, `integrationTest`, jqwik, WireMock, Toxiproxy, contract tests. `ledger_app` still owns `ledger_db`; the `REVOKE` safeguard needs a separate

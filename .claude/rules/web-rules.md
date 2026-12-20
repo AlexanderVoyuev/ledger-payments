@@ -34,7 +34,7 @@ paths:
 | 422 | business rejection |
 
 - Errors are RFC 9457 `ProblemDetail` (`application/problem+json`) plus `code` and `traceId`. Codes: `VALIDATION_FAILED`, `UNAUTHENTICATED`,
-  `ACCOUNT_NOT_FOUND`, `ACCOUNT_LIMIT_REACHED`, `ACCOUNT_CLOSED`, `ACCOUNT_NOT_EMPTY`, `CURRENCY_MISMATCH`, `INSUFFICIENT_FUNDS`,
+  `MISSING_PERMISSION`, `ACCOUNT_NOT_FOUND`, `ACCOUNT_LIMIT_REACHED`, `ACCOUNT_CLOSED`, `ACCOUNT_NOT_EMPTY`, `CURRENCY_MISMATCH`, `INSUFFICIENT_FUNDS`,
   `IDEMPOTENCY_KEY_REUSED`, `TRANSFER_NOT_FOUND`, `TRANSFER_NOT_REVERSIBLE`.
 - Domain exceptions are mapped to HTTP here and nowhere else. Never swallow an exception or leak infrastructure details.
 - `docs/api/<service>.yaml` (OpenAPI) describes only what the code implements, plus a "Not built yet" list. Update it in the same change

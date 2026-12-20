@@ -75,3 +75,11 @@ Option 1 with R1.
   with it, it passed. The Rule 5 and Rule 6 acceptance tests compare the whole first response with the retry's, and
   they pass with `isDefault` in the body. The backfill was run on a throwaway PostgreSQL 18 with two customers and four
   accounts: each customer and currency got exactly one default, and the index was created afterwards without error.
+
+## Later changes
+
+- 2026-12-20 (`close-account.md` Rule 6): settles the consequence on closed defaults. "First account in a currency"
+  means the first open one. Closing clears the flag, and the open account in the currency opened earliest becomes the
+  default, ties ordered by account id. `is_default` is now updatable, and the closed account is written before its
+  successor, each at once, because the index is not deferrable. Accounts store their opening time for this
+  (`opened_at`).

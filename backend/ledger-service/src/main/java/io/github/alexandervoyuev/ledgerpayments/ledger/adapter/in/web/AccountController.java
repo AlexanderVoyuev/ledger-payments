@@ -3,6 +3,8 @@ package io.github.alexandervoyuev.ledgerpayments.ledger.adapter.in.web;
 import java.net.URI;
 import java.util.UUID;
 
+import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.CloseAccountResult;
+import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.CloseAccountUseCase;
 import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.GetAccountUseCase;
 import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.OpenAccountResult;
 import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.in.OpenAccountResult.Opened;
@@ -29,6 +31,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/accounts")
 class AccountController {
 
+	/** The client's own unique value for one intended request, sent again on every retry. */
+	private static final String IDEMPOTENCY_KEY = "Idempotency-Key";
+
 	/** Marks the first response, sent again to a retry with the same Idempotency-Key. */
 	private static final String IDEMPOTENT_REPLAYED = "Idempotent-Replayed";
 
@@ -36,14 +41,18 @@ class AccountController {
 
 	private final GetAccountUseCase getAccount;
 
-	AccountController(OpenAccountUseCase openAccount, GetAccountUseCase getAccount) {
+	private final CloseAccountUseCase closeAccount;
+
+	AccountController(OpenAccountUseCase openAccount, GetAccountUseCase getAccount,
+			CloseAccountUseCase closeAccount) {
 		this.openAccount = openAccount;
 		this.getAccount = getAccount;
+		this.closeAccount = closeAccount;
 	}
 
 	@PostMapping
 	ResponseEntity<AccountResponse> open(@AuthenticationPrincipal Jwt customer,
-			@RequestHeader("Idempotency-Key") @NotBlank @Size(max = 255) String idempotencyKey,
+			@RequestHeader(IDEMPOTENCY_KEY) @NotBlank @Size(max = 255) String idempotencyKey,
 			@Valid @RequestBody OpenAccountRequest request) {
 		OpenAccountResult result = openAccount.open(customerId(customer), idempotencyKey,
 				Currency.of(request.currency()));
@@ -61,6 +70,18 @@ class AccountController {
 		return getAccount.get(id, customerId(customer))
 			.map(AccountResponse::from)
 			.orElseThrow(() -> new AccountNotFoundException(id));
+	}
+
+	/** A command on the account, not a DELETE: a closed account stays, with its history. */
+	@PostMapping("/{id}/close")
+	ResponseEntity<AccountResponse> close(@AuthenticationPrincipal Jwt customer, @PathVariable UUID id,
+			@RequestHeader(IDEMPOTENCY_KEY) @NotBlank @Size(max = 255) String idempotencyKey) {
+		CloseAccountResult result = closeAccount.close(id, customerId(customer), idempotencyKey);
+		ResponseEntity.BodyBuilder answer = switch (result) {
+			case CloseAccountResult.Closed _ -> ResponseEntity.ok();
+			case CloseAccountResult.Replayed _ -> ResponseEntity.ok().header(IDEMPOTENT_REPLAYED, "true");
+		};
+		return answer.body(AccountResponse.from(result.account()));
 	}
 
 	/** {@link SecurityConfiguration} lets only a token whose customer id is a UUID through. */

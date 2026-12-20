@@ -35,6 +35,8 @@ As a bank customer, I want to close an account I no longer need, so that it can 
 - Counter-example: The one where Anna holds 0.30 EUR, less than the 0.50 EUR fee. Under a flat fee, a transfer of everything costs
   0.80 EUR, so she could never empty the account. The transfer spec must make this possible (Q2).
 - Decided: the 0.01 EUR row and the example above wait for the booking story.
+- Decided (2026-12-20): "account not empty" is a business rejection, answered as 422 `ACCOUNT_NOT_EMPTY`, like
+  `ACCOUNT_LIMIT_REACHED`.
 - Decided (Q1): closing is final. A closed account never opens again; the customer opens a new one.
 - Decided (Q2): closing never sweeps a remainder. Note for the transfer spec: a transfer that empties the sender's account must be possible,
   either with no fee or with the fee capped at the balance; that spec decides which.
@@ -52,6 +54,7 @@ As a bank customer, I want to close an account I no longer need, so that it can 
 - The owner is taken from the verified identity, never from the request, as in `open-account.md` Rule 3.
 - Decided (Q9): closing needs the permission to change accounts, because it cannot be undone (Q1). A read-only sign-in, such as a statement
   viewer, can read the account but never close it. Opening gets the same check: see the note in `open-account.md` Rule 3.
+- Decided (2026-12-20): "missing permission" is answered as 403 `MISSING_PERMISSION`.
 
 ## Rule 3: Must refuse any booking that touches a closed account
 
@@ -78,6 +81,7 @@ As a bank customer, I want to close an account I no longer need, so that it can 
   not her default.
 - Counter-example: The one where John reads Anna's closed account. He gets "account not found", as for an open one.
 - Decided (Q5): a closed account shows its closing time. An open account has none.
+- Decided (2026-12-20): the closing time is `closedAt`, in ISO 8601 UTC. An open account leaves the field out, rather than sending `null`.
 
 ## Rule 5: Must close an account at most once per request key and customer
 
@@ -96,11 +100,14 @@ Anna first sent key K1 to close account A1, and A1 was closed.
   as "account closed", not answered as a repeat.
 - Example: The one where Anna opened A1 with K1, then sends K1 to close A1. It is refused: key already used for another request, and A1
   stays open.
+- Example: The one where Anna closed A1 with K1, then sends K1 to open a EUR account. It is refused: key already used for another request,
+  and no account is opened.
 - Counter-example: The one where Anna sends K3 to close John's account and gets "account not found", then sends K3 to close her own A2. A2 is
   closed, because a refused request does not use up its key (as `open-account.md` Q6).
 - Key length and the 24 hours a key is remembered work as in `open-account.md` Rule 5.
 - Decided (Q6): only a retry with the same key gets the first answer. Any other request to close a closed account is refused as "account
   closed", the same answer as for a booking.
+- Decided (2026-12-20): "account closed" is a business rejection, answered as 422 `ACCOUNT_CLOSED`, both here and for a booking (Rule 3).
 - Decided (Q7): a key belongs to one intended action, whatever kind it is. A key used to open an account cannot close one, so a client bug
   that reuses keys shows up at once.
 
@@ -122,6 +129,9 @@ Money sent to a customer by name or email arrives in their default account (`ope
 - Decided (Q8): when the default closes, the open account in its currency opened earliest becomes the default, automatically, as the
   default is already chosen automatically (`open-account.md` Q10). Money sent by name or email always has somewhere to go while the customer
   has an open account in the currency. Account ids are random, so this needs each account's opening time.
+- Decided (2026-12-20): an account stores its opening time when it opens. An account opened before that gets the time its opening request
+  arrived. If that request was replaced, because the customer used its key again after 24 hours, it gets the time the change is installed.
+- Decided (2026-12-20): two open accounts with the same opening time are ordered by account id, so the new default is always the same one.
 
 ## Rule 7: Must not count a closed account toward the account limit
 

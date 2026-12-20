@@ -54,7 +54,7 @@ class OpenAccountService implements OpenAccountUseCase {
 		}
 		long openInCurrency = accounts.lockAndCountOpen(ownerId, currency);
 		AccountLimit.allowAnother(currency, openInCurrency);
-		Account account = Account.open(accountId, ownerId, currency, openInCurrency);
+		Account account = Account.open(accountId, ownerId, currency, openInCurrency, receivedAt);
 		accounts.save(account);
 		return new Opened(account);
 	}
