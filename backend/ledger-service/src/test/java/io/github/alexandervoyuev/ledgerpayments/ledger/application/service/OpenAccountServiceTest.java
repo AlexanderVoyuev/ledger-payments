@@ -7,6 +7,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +22,7 @@ import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.out.Acco
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Account;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountLimitReachedException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountRequest;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountStatus;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Currency;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.IdempotencyKeyReusedException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Money;
@@ -47,7 +49,7 @@ class OpenAccountServiceTest {
 
 		OpenAccountResult retry = service.open(ANNA, "K1", Currency.EUR);
 
-		assertThat(retry).isEqualTo(new Replayed(new Account(a1, ANNA, new Money(0L, Currency.EUR), true)));
+		assertThat(retry).isEqualTo(new Replayed(new Account(a1, ANNA, new Money(0L, Currency.EUR), true, NOW)));
 		assertThat(accounts.ids()).containsExactly(a1);
 	}
 
@@ -64,12 +66,12 @@ class OpenAccountServiceTest {
 	void answersARetryThatArrivesWhileTheFirstRequestIsOpeningWithTheFirstAccount() {
 		UUID a1 = UUID.fromString("c3e9a7b1-5d2f-4a86-b0c4-9e1f7d3a5b28");
 		// The first request saves its key and its account in one transaction.
-		accounts.save(Account.open(a1, ANNA, Currency.EUR, 0));
+		accounts.save(Account.open(a1, ANNA, Currency.EUR, 0, NOW));
 		requests.savedMeanwhile(new AccountRequest(ANNA, "K1", Currency.EUR, a1, NOW));
 
 		OpenAccountResult retry = service.open(ANNA, "K1", Currency.EUR);
 
-		assertThat(retry).isEqualTo(new Replayed(new Account(a1, ANNA, new Money(0L, Currency.EUR), true)));
+		assertThat(retry).isEqualTo(new Replayed(new Account(a1, ANNA, new Money(0L, Currency.EUR), true, NOW)));
 		assertThat(accounts.ids()).containsExactly(a1);
 	}
 
@@ -105,6 +107,16 @@ class OpenAccountServiceTest {
 			return accounts.values().stream()
 				.filter(account -> account.isOwnedBy(ownerId) && account.balance().currency() == currency)
 				.count();
+		}
+
+		/** One thread, so there is nothing to wait for. In the order of the ids' text, as PostgreSQL sorts them. */
+		@Override
+		public List<Account> lockOpenInCurrency(UUID ownerId, Currency currency) {
+			return accounts.values().stream()
+				.filter(account -> account.isOwnedBy(ownerId) && account.balance().currency() == currency
+						&& account.status() instanceof AccountStatus.Open)
+				.sorted(Comparator.comparing(account -> account.id().toString()))
+				.toList();
 		}
 
 		Iterable<UUID> ids() {

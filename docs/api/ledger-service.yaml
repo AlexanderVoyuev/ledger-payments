@@ -6,7 +6,7 @@ info:
     Describes only what the code implements.
 
     Not built yet:
-    - Scopes
+    - Scopes, except `accounts:write` for closing an account
     - `traceId` in error bodies
 security:
   - customerToken: []
@@ -113,6 +113,82 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /api/v1/accounts/{id}/close:
+    post:
+      summary: Close an account
+      description: >-
+        Closing is final and moves no money: only an account with a zero balance closes. The account is never deleted, so
+        it can still be read, with status `CLOSED`
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: A unique value the client creates for one intended request and sends again on every retry; never blank
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+      responses:
+        "200":
+          description: >-
+            The account, closed. A retry with the same Idempotency-Key gets the first response again, marked as a repeat,
+            and closes nothing again
+          headers:
+            Idempotent-Replayed:
+              description: "`true` when this is the first response sent again to a retry; absent otherwise"
+              schema:
+                type: string
+                enum: ["true"]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+        "400":
+          description: >-
+            The id is not a UUID, or the Idempotency-Key header is missing, blank or longer than 255 characters
+            (`VALIDATION_FAILED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: No customer token, an invalid one, or one without a UUID customer id (`UNAUTHENTICATED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: >-
+            The sign-in lacks the `accounts:write` scope, for example a read-only one (`MISSING_PERMISSION`). The account
+            stays open
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: >-
+            No such account, or it belongs to another customer; the two look the same (`ACCOUNT_NOT_FOUND`). The account
+            stays open
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: >-
+            The account still holds money (`ACCOUNT_NOT_EMPTY`); it stays open. The customer empties it first. Or the
+            account is already closed (`ACCOUNT_CLOSED`); closing is final. Or the customer already used this
+            Idempotency-Key for another request, to open an account or to close another one (`IDEMPOTENCY_KEY_REUSED`);
+            the account stays as it was
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 components:
   securitySchemes:
     customerToken:
@@ -133,7 +209,11 @@ components:
           enum: [EUR, USD]
         status:
           type: string
-          enum: [OPEN]
+          enum: [OPEN, CLOSED]
+        closedAt:
+          description: When the account closed, in UTC. Only a closed account has it; an open account leaves it out.
+          type: string
+          format: date-time
         ledgerBalanceMinor:
           description: Sum of all postings, in minor units
           type: integer
@@ -162,4 +242,4 @@ components:
           type: string
         code:
           type: string
-          enum: [VALIDATION_FAILED, UNAUTHENTICATED, ACCOUNT_NOT_FOUND, IDEMPOTENCY_KEY_REUSED, ACCOUNT_LIMIT_REACHED]
+          enum: [VALIDATION_FAILED, UNAUTHENTICATED, MISSING_PERMISSION, ACCOUNT_NOT_FOUND, IDEMPOTENCY_KEY_REUSED, ACCOUNT_LIMIT_REACHED, ACCOUNT_NOT_EMPTY, ACCOUNT_CLOSED]

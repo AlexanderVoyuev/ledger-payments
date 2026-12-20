@@ -15,7 +15,7 @@ import org.springframework.stereotype.Repository;
 /**
  * Explicit SQL, not JPA: saving must happen at once and say whether the key was free, and PostgreSQL makes it wait for
  * another transaction that is saving the same key. A forgotten request is replaced in the same statement, so two
- * requests that reuse a forgotten key at the same moment still open one account.
+ * requests that reuse a forgotten key at the same moment still act once.
  */
 @Repository
 class AccountRequestPersistenceAdapter implements AccountRequestRepository {
@@ -29,14 +29,16 @@ class AccountRequestPersistenceAdapter implements AccountRequestRepository {
 	@Override
 	public boolean save(AccountRequest request) {
 		return jdbc.sql("""
-				INSERT INTO account_request (customer_id, idempotency_key, currency, account_id, received_at)
-				VALUES (:customerId, :idempotencyKey, :currency, :accountId, :receivedAt)
+				INSERT INTO account_request (customer_id, idempotency_key, kind, currency, account_id, received_at)
+				VALUES (:customerId, :idempotencyKey, :kind, :currency, :accountId, :receivedAt)
 				ON CONFLICT (customer_id, idempotency_key) DO UPDATE
-				SET currency = EXCLUDED.currency, account_id = EXCLUDED.account_id, received_at = EXCLUDED.received_at
+				SET kind = EXCLUDED.kind, currency = EXCLUDED.currency, account_id = EXCLUDED.account_id,
+					received_at = EXCLUDED.received_at
 				WHERE account_request.received_at <= :rememberedAfter
 				""")
 			.param("customerId", request.customerId())
 			.param("idempotencyKey", request.idempotencyKey())
+			.param("kind", request.kind().name())
 			.param("currency", request.currency().name())
 			.param("accountId", request.accountId())
 			.param("receivedAt", timestamp(request.receivedAt()))
@@ -47,7 +49,7 @@ class AccountRequestPersistenceAdapter implements AccountRequestRepository {
 	@Override
 	public Optional<AccountRequest> find(UUID customerId, String idempotencyKey, Instant rememberedAfter) {
 		return jdbc.sql("""
-				SELECT currency, account_id, received_at
+				SELECT kind, currency, account_id, received_at
 				FROM account_request
 				WHERE customer_id = :customerId AND idempotency_key = :idempotencyKey AND received_at > :rememberedAfter
 				""")
@@ -55,7 +57,7 @@ class AccountRequestPersistenceAdapter implements AccountRequestRepository {
 			.param("idempotencyKey", idempotencyKey)
 			.param("rememberedAfter", timestamp(rememberedAfter))
 			.query((row, rowNumber) -> new AccountRequest(customerId, idempotencyKey,
-					Currency.valueOf(row.getString("currency")), row.getObject("account_id", UUID.class),
+					AccountRequest.Kind.valueOf(row.getString("kind")), Currency.valueOf(row.getString("currency")), row.getObject("account_id", UUID.class),
 					row.getObject("received_at", OffsetDateTime.class).toInstant()))
 			.optional();
 	}

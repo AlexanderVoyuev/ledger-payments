@@ -14,6 +14,10 @@ paths:
 - A JPA entity never writes a balance column.
 - A booking is one transaction, in this order: lock the accounts with `SELECT … FOR UPDATE` **in sorted account-id order**, check the balance,
   write the entry, the postings (with `balance_after_minor`), the cached balances and the outbox row.
+- Sorted account-id order is PostgreSQL's order of the `uuid` type, which is the order of the id's text. Never sort ids with
+  `UUID.compareTo`: it compares signed numbers, so two pieces of code could lock in different orders and deadlock.
+- A read before a lock must not leave a managed entity behind: an adapter detaches what it maps, so the locked read sees committed state.
+  Otherwise JPA answers a later query in the same transaction from its old copy, even after `FOR UPDATE`.
 - Never UPDATE or DELETE `journal_entry` or `posting`.
 - Amount columns are `bigint` minor units, named `*_minor`, next to a currency column.
 - Lists use a cursor (keyset) query, never `OFFSET`.
@@ -24,6 +28,7 @@ paths:
 - The schema comes only from Flyway; Hibernate runs with `ddl-auto: validate`.
 - Files live in the service's `src/main/resources/db/migration/`, named `V<yyyyMMddHHmm>__<what>.sql`. Never edit a migration that is on `main`.
 - The database is the last line of defence. Never remove or weaken: the deferred zero-sum trigger, `REVOKE UPDATE, DELETE` on `journal_entry`
-  and `posting`, the overdraft `CHECK`, the unique source id on `journal_entry`.
+  and `posting`, the overdraft `CHECK`, the `CHECK` that a closed account holds no money, the `CHECK` that only a closed account has a
+  closing time, the unique source id on `journal_entry`.
 
 Tests: `@DataJpaTest` on PostgreSQL through Testcontainers, never H2. See `test-rules.md`.

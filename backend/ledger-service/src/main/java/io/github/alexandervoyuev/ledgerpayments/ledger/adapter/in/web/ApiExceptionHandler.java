@@ -1,12 +1,15 @@
 package io.github.alexandervoyuev.ledgerpayments.ledger.adapter.in.web;
 
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountClosedException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountLimitReachedException;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountNotEmptyException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountNotFoundException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.IdempotencyKeyReusedException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.UnsupportedCurrencyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
@@ -54,6 +57,11 @@ class ApiExceptionHandler {
 	}
 
 	@ExceptionHandler
+	ProblemDetail missingPermission(AccessDeniedException ex) {
+		return problem(HttpStatus.FORBIDDEN, "MISSING_PERMISSION", "This sign-in may not change accounts");
+	}
+
+	@ExceptionHandler
 	ProblemDetail accountNotFound(AccountNotFoundException ex) {
 		return problem(HttpStatus.NOT_FOUND, "ACCOUNT_NOT_FOUND", ex.getMessage());
 	}
@@ -66,6 +74,16 @@ class ApiExceptionHandler {
 	@ExceptionHandler
 	ProblemDetail accountLimitReached(AccountLimitReachedException ex) {
 		return problem(HttpStatus.UNPROCESSABLE_CONTENT, "ACCOUNT_LIMIT_REACHED", ex.getMessage());
+	}
+
+	@ExceptionHandler
+	ProblemDetail accountNotEmpty(AccountNotEmptyException ex) {
+		return problem(HttpStatus.UNPROCESSABLE_CONTENT, "ACCOUNT_NOT_EMPTY", ex.getMessage());
+	}
+
+	@ExceptionHandler
+	ProblemDetail accountClosed(AccountClosedException ex) {
+		return problem(HttpStatus.UNPROCESSABLE_CONTENT, "ACCOUNT_CLOSED", ex.getMessage());
 	}
 
 	private static ProblemDetail validationFailed(String detail) {

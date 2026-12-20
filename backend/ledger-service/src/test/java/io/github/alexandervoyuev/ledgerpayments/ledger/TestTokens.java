@@ -33,32 +33,39 @@ public class TestTokens {
 		return NimbusJwtDecoder.withPublicKey((RSAPublicKey) KEYS.getPublic()).build();
 	}
 
+	private static final String READ_AND_WRITE = "accounts:read accounts:write";
+
 	public static String tokenFor(String customerId) {
-		return sign(customerId, Instant.now(), KEYS.getPrivate());
+		return sign(customerId, READ_AND_WRITE, Instant.now(), KEYS.getPrivate());
+	}
+
+	/** Valid, but may only read accounts, as a statement viewer would. */
+	public static String readOnlyTokenFor(String customerId) {
+		return sign(customerId, "accounts:read", Instant.now(), KEYS.getPrivate());
 	}
 
 	/** Issued two hours ago, so it expired an hour ago. */
 	public static String expiredTokenFor(String customerId) {
-		return sign(customerId, Instant.now().minusSeconds(7200), KEYS.getPrivate());
+		return sign(customerId, READ_AND_WRITE, Instant.now().minusSeconds(7200), KEYS.getPrivate());
 	}
 
 	public static String tokenSignedByAnotherKeyFor(String customerId) {
-		return sign(customerId, Instant.now(), OTHER_KEYS.getPrivate());
+		return sign(customerId, READ_AND_WRITE, Instant.now(), OTHER_KEYS.getPrivate());
 	}
 
 	/** Validly signed, but without the {@code sub} claim that names the customer. */
 	public static String tokenWithoutCustomerId() {
-		return sign(null, Instant.now(), KEYS.getPrivate());
+		return sign(null, READ_AND_WRITE, Instant.now(), KEYS.getPrivate());
 	}
 
 	/** Leaves out the {@code sub} claim when {@code customerId} is null. */
-	private static String sign(String customerId, Instant issuedAt, PrivateKey key) {
+	private static String sign(String customerId, String scope, Instant issuedAt, PrivateKey key) {
 		long iat = issuedAt.getEpochSecond();
 		String subject = customerId == null ? "" : """
 				"sub":"%s",""".formatted(customerId);
 		String unsigned = encode("""
 				{"alg":"RS256","typ":"JWT"}""") + "." + encode("""
-				{%s"scope":"accounts:read accounts:write","iat":%d,"exp":%d}""".formatted(subject, iat, iat + 3600));
+				{%s"scope":"%s","iat":%d,"exp":%d}""".formatted(subject, scope, iat, iat + 3600));
 		try {
 			Signature signature = Signature.getInstance("SHA256withRSA");
 			signature.initSign(key);

@@ -2,6 +2,9 @@ package io.github.alexandervoyuev.ledgerpayments.ledger.application.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Instant;
+import java.util.Comparator;
+import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -9,6 +12,7 @@ import java.util.UUID;
 
 import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.out.AccountRepository;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Account;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountStatus;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Currency;
 import org.junit.jupiter.api.Test;
 
@@ -24,7 +28,7 @@ class GetAccountServiceTest {
 
 	@Test
 	void showsAnAccountOnlyToItsOwner() {
-		Account annas = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0);
+		Account annas = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0, Instant.parse("2026-12-20T09:00:00Z"));
 		accounts.save(annas);
 
 		assertThat(service.get(annas.id(), ANNA)).contains(annas);
@@ -51,6 +55,16 @@ class GetAccountServiceTest {
 			return accounts.values().stream()
 				.filter(account -> account.isOwnedBy(ownerId) && account.balance().currency() == currency)
 				.count();
+		}
+
+		/** One thread, so there is nothing to wait for. In the order of the ids' text, as PostgreSQL sorts them. */
+		@Override
+		public List<Account> lockOpenInCurrency(UUID ownerId, Currency currency) {
+			return accounts.values().stream()
+				.filter(account -> account.isOwnedBy(ownerId) && account.balance().currency() == currency
+						&& account.status() instanceof AccountStatus.Open)
+				.sorted(Comparator.comparing(account -> account.id().toString()))
+				.toList();
 		}
 
 	}

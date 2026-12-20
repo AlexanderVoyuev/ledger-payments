@@ -53,3 +53,10 @@ first one opened. The domain (`AccountLimit`) decides on the count.
 - The lock means nothing outside a transaction: it is released at once in autocommit.
 - Measured: with the limit check but without the lock, the same-moment acceptance test failed in both runs, with both
   requests answered 201. With the lock, the Rule 6 tests passed 5 runs out of 5.
+
+## Later changes
+
+- 2026-12-20 (`close-account.md`, ADR 6): closing takes the same advisory lock before it locks the customer's open
+  accounts in the currency, so opening and closing in one currency are served one at a time. The lock's name still says
+  `account-limit`; renaming it would split the lock while old and new code run side by side. The count leaves closed
+  accounts out (`close-account.md` Rule 7).

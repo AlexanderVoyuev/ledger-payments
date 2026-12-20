@@ -43,7 +43,7 @@ class AccountRequestPersistenceAdapterTest {
 
 	@Test
 	void remembersWhichAccountACustomersKeyOpened() {
-		Account opened = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0);
+		Account opened = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0, Instant.parse("2026-12-20T09:00:00Z"));
 		accounts.save(opened);
 
 		requests.save(new AccountRequest(ANNA, "K1", Currency.EUR, opened.id(), NOW));
@@ -56,9 +56,23 @@ class AccountRequestPersistenceAdapterTest {
 	}
 
 	@Test
+	void remembersThatACustomersKeyClosedAnAccount() {
+		Account closed = Account.open(UUID.randomUUID(), ANNA, Currency.USD, 0, Instant.parse("2026-12-18T10:00:00Z"))
+			.close(NOW);
+		accounts.save(closed);
+
+		requests.save(new AccountRequest(ANNA, "K1", AccountRequest.Kind.CLOSE, Currency.USD, closed.id(), NOW));
+		entityManager.flush();
+		entityManager.clear();
+
+		assertThat(requests.find(ANNA, "K1", REMEMBERED_AFTER))
+			.contains(new AccountRequest(ANNA, "K1", AccountRequest.Kind.CLOSE, Currency.USD, closed.id(), NOW));
+	}
+
+	@Test
 	void keepsTheFirstRequestSavedUnderACustomersKey() {
-		Account first = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0);
-		Account second = Account.open(UUID.randomUUID(), ANNA, Currency.USD, 0);
+		Account first = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0, Instant.parse("2026-12-20T09:00:00Z"));
+		Account second = Account.open(UUID.randomUUID(), ANNA, Currency.USD, 0, Instant.parse("2026-12-20T09:00:00Z"));
 		accounts.save(first);
 		accounts.save(second);
 		assertThat(requests.save(new AccountRequest(ANNA, "K1", Currency.EUR, first.id(), NOW))).isTrue();
@@ -74,8 +88,8 @@ class AccountRequestPersistenceAdapterTest {
 
 	@Test
 	void forgetsARequestReceivedMoreThan24HoursAgoSoItsKeyOpensANewAccount() {
-		Account first = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0);
-		Account second = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 1);
+		Account first = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0, Instant.parse("2026-12-20T09:00:00Z"));
+		Account second = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 1, Instant.parse("2026-12-20T09:00:00Z"));
 		accounts.save(first);
 		accounts.save(second);
 		// 24 hours and 1 second before NOW
@@ -93,8 +107,8 @@ class AccountRequestPersistenceAdapterTest {
 
 	@Test
 	void forgetsARequestExactly24HoursAfterItWasReceived() {
-		Account first = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0);
-		Account second = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 1);
+		Account first = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0, Instant.parse("2026-12-20T09:00:00Z"));
+		Account second = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 1, Instant.parse("2026-12-20T09:00:00Z"));
 		accounts.save(first);
 		accounts.save(second);
 		// exactly 24 hours before NOW
