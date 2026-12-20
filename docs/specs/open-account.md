@@ -54,6 +54,8 @@ As a bank customer, I want to open an account in a chosen currency and see its b
 - Decided (Q3): customers register and sign in with their email through a ready-made identity provider (Keycloak, in Docker Compose). Our
   services never handle passwords: they check the signed token and read the customer id from it. Keycloak and registration are a separate
   story; until then `ledger-service` checks locally signed test tokens.
+- Note from `close-account.md` (Q9, 2026-12-20): opening needs the permission to change accounts. A read-only sign-in is refused as
+  "missing permission", and no account is created.
 
 ## Rule 4: Must show an account and its balance only to its owner
 
@@ -120,3 +122,5 @@ The default limit is 5 accounts per currency.
 - Decided (Q10): the default is chosen automatically, not by the customer.
 - Decided: an account shows whether it is the customer's default in its currency as `isDefault`, in the response to opening it and
   to reading it.
+- Note from `close-account.md` (2026-12-20): "first account in a currency" means the first *open* one. When the default closes, the open
+  account in the currency opened earliest becomes the default (`close-account.md` Rule 6).
