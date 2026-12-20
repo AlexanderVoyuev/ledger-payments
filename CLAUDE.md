@@ -188,10 +188,12 @@ Verify coverage, service boundaries, no AI smells. Update CLAUDE.md or the match
 - UI mockups: https://claude.ai/artifact/BVYhvzwoawfaczHDSnmsDU
 - Architecture decisions: numbered ADRs in `docs/adr/`.
 
-## Status (2026-12-19)
+## Status (2026-12-20)
 
-`docs/specs/open-account.md` is agreed: rules 1 to 7 are implemented, except the rule 2 checks that wait for bookings. Nothing else is built
-yet. Update this section when a spec or rule changes state.
+`docs/specs/open-account.md` is agreed: rules 1 to 7 are implemented, except the rule 2 checks that wait for bookings, and its two notes
+from `close-account.md` (the permission check, and "first open account"). `docs/specs/close-account.md` is agreed (2026-12-20); none of
+its rules is implemented, and its rule 3 and the checks that need money wait for bookings. Nothing else is built yet. Update this section
+when a spec or rule changes state.
 
 Not in the build yet; add each with the first code that needs it: Kafka and the outbox, `events-contract`, Resilience4j,
 OpenTelemetry and Jaeger, `integrationTest`, jqwik, WireMock, Toxiproxy, contract tests. `ledger_app` still owns `ledger_db`; the `REVOKE` safeguard needs a separate
@@ -218,4 +220,4 @@ Do not settle these silently. Raise the question in /discover for the feature th
 
 Proposed defaults, to be confirmed in the spec: a reversal that would push the receiver below zero is rejected with `INSUFFICIENT_FUNDS`;
 idempotency keys are kept for 24 hours; 8 fee sub-accounts per currency; another customer's account returns 404, not 403. Confirmed for opening and reading
-accounts (`open-account.md`): 24 hours and 404.
+accounts (`open-account.md`) and for closing them (`close-account.md`): 24 hours and 404.
