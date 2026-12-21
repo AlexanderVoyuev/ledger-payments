@@ -1,12 +1,17 @@
 ---
 paths:
   - "backend/*/src/test/java/**"
+  - "backend/*/src/test/kotlin/**"
 ---
 
 # Backend tests
 
 Tests are executable specifications. NEVER modify a test to make it pass: fix the production code. No `@Disabled`, no loosened assertions, no
 swallowed exceptions.
+
+`transfers-service` is Kotlin (ADR 7). The same kinds, conventions and proofs apply, with these equivalents: Kotest assertions for AssertJ,
+Kotest property tests for jqwik, `@MockkBean` (springmockk) for `@MockitoBean`, a KDoc for the class Javadoc, and repository tests on jOOQ
+against Testcontainers PostgreSQL instead of `@DataJpaTest`.
 
 ## Kinds of test
 

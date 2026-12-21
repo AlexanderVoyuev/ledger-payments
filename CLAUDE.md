@@ -102,15 +102,20 @@ adapter/out/ledger/      HTTP client for ledger-service (transfers-service only)
 ```
 
 - Dependencies flow inward: adapter → application → domain.
-- Domain uses only the JDK. Application adds only `@Service` and `@Transactional`.
+- Domain uses only the JDK (and the Kotlin standard library in `transfers-service`). Application adds only `@Service` and `@Transactional`.
 - Controllers NEVER contain logic. Inbound adapters call inbound ports only; outbound adapters implement outbound ports only.
 - `HexagonalArchitectureTests` (ArchUnit) enforces these dependency rules in `ledger-service` and `transfers-service` (ADR 3).
 - Constructor injection only (no field `@Autowired`).
 
-### Java 25
+### Java 25 and Kotlin
 
-Records for value objects, sealed interfaces for states and results, pattern matching in `switch` without a `default` branch, so a new state
-fails at compile time. No Lombok. Java only, the bank simulator included.
+Java and Kotlin only. `transfers-service` is Kotlin (ADR 7); every other service, the bank simulator included, is Java. Both run on the
+Java 25 toolchain.
+
+- Java: records for value objects, sealed interfaces for states and results, pattern matching in `switch` without a `default` branch, so a
+  new state fails at compile time. No Lombok.
+- Kotlin: `data class` and `@JvmInline value class` for value objects, sealed interfaces for states and results, `when` over them without
+  an `else` branch, for the same reason. Expected business failures are sealed results, not exceptions. No Arrow.
 
 ## Domain rules to keep in mind
 
@@ -188,13 +193,16 @@ Verify coverage, service boundaries, no AI smells. Update CLAUDE.md or the match
 - UI mockups: https://claude.ai/artifact/BVYhvzwoawfaczHDSnmsDU
 - Architecture decisions: numbered ADRs in `docs/adr/`.
 
-## Status (2026-12-20)
+## Status (2026-12-21)
 
 `docs/specs/open-account.md` is agreed: rules 1 to 7 are implemented, except the rule 2 checks that wait for bookings, and its note from
 `close-account.md` on the permission check; its other note ("first open account") is implemented. `docs/specs/close-account.md` is agreed
 (2026-12-20); rules 1 (the 0.00 EUR row), 2, 4, 5, 6 and 7 are implemented; its rule 3 and the checks that need money wait for bookings.
-Opening and closing share one key store, `account_request`, with a `kind`. Nothing else is built yet. Update this section when a spec or
-rule changes state.
+Opening and closing share one key store, `account_request`, with a `kind`. `docs/specs/book-journal-entry.md` is agreed (2026-12-21);
+none of its rules is implemented. It also carries the acceptance tests of `close-account.md` rule 3, the 0.01 EUR row and closing race of
+its rule 1, and the counter-example of `open-account.md` rule 2; the "no postings" check of that rule moves to the posting history story.
+`docs/specs/send-transfer.md` is agreed (2026-12-21), for `transfers-service` in Kotlin (ADR 7); none of its rules is implemented, and it
+waits for booking. Nothing else is built yet. Update this section when a spec or rule changes state.
 
 Not in the build yet; add each with the first code that needs it: Kafka and the outbox, `events-contract`, Resilience4j,
 OpenTelemetry and Jaeger, `integrationTest`, jqwik, WireMock, Toxiproxy, contract tests. `ledger_app` still owns `ledger_db`; the `REVOKE` safeguard needs a separate
@@ -212,13 +220,16 @@ A struck rule in a spec (`~~Rule N~~`) keeps its number, so rule numbers never s
 
 Do not settle these silently. Raise the question in /discover for the feature that needs it.
 
-1. **Uniqueness of a booking.** `UNIQUE (source, source_id)` blocks the reversal of a transfer if it reuses the transfer id, and blocks the
-   second leg of a payout. Proposed: make the key `(source, source_id, kind)`.
-2. **First money.** No use case puts money into a customer account. Proposed: an `ADMIN` booking from SETTLEMENT through the internal API.
-3. **Who calculates the fee**, `transfers-service` or `ledger-service`? The API returns `feeMinor`, but the `transfer` table has no fee column.
+1. ~~**Uniqueness of a booking.**~~ Settled in `book-journal-entry.md` (Q9): the key is `(source, source_id, kind)`, so the reversal of a
+   transfer reuses the transfer id.
+2. ~~**First money.**~~ Settled in `book-journal-entry.md` (Q12, Q13): a bank officer with `ledger:admin` books from SETTLEMENT through the
+   internal booking command, only between SETTLEMENT and a customer account.
+3. ~~**Who calculates the fee**~~ Settled in `send-transfer.md` (Q5): `transfers-service`. It keeps the fee on the transfer and sends it as
+   its own posting in the booking (`book-journal-entry.md` Q1).
 4. **Key of `ledger.entries`.** It is the account id, but one entry touches several accounts. One event per posting, or key by entry id?
 5. HTTP contract tests: Spring Cloud Contract or Pact?
 
 Proposed defaults, to be confirmed in the spec: a reversal that would push the receiver below zero is rejected with `INSUFFICIENT_FUNDS`;
 idempotency keys are kept for 24 hours; 8 fee sub-accounts per currency; another customer's account returns 404, not 403. Confirmed for opening and reading
-accounts (`open-account.md`) and for closing them (`close-account.md`): 24 hours and 404.
+accounts (`open-account.md`) and for closing them (`close-account.md`): 24 hours and 404. Confirmed for booking (`book-journal-entry.md`
+Q5): 8 fee sub-accounts per currency, which the fee story may change.

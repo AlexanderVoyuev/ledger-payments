@@ -1,12 +1,14 @@
 ---
 paths:
   - "backend/*/src/main/java/**/domain/**"
+  - "backend/*/src/main/kotlin/**/domain/**"
 ---
 
 # Domain layer
 
-Plain Java: the domain depends only on itself and the JDK. `HexagonalArchitectureTests` fails the build otherwise, so no Spring,
-`jakarta.*`, Kafka, Jackson or logging imports.
+Plain Java, or plain Kotlin in `transfers-service` (ADR 7): the domain depends only on itself, the JDK and, in Kotlin, the Kotlin standard
+library. `HexagonalArchitectureTests` fails the build otherwise, so no Spring, `jakarta.*`, Kafka, Jackson, jOOQ or logging imports. In
+Kotlin, records become `data class` or `@JvmInline value class`, and `switch` becomes `when` without `else`.
 
 - `domain/model/`: records, value objects, sealed states, domain exceptions. `domain/service/`: business rules in plain classes, not beans.
 - Amounts are `long` minor units in this service's own `Money` record. Add with `Math.addExact`. Never `double`, and never `BigDecimal` for
