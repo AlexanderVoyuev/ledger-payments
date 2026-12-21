@@ -1,6 +1,7 @@
 ---
 paths:
   - "backend/*/src/main/java/**/adapter/in/web/**"
+  - "backend/*/src/main/kotlin/**/adapter/in/web/**"
   - "backend/api-gateway/src/main/**"
   - "docs/api/**"
 ---
@@ -21,6 +22,8 @@ paths:
 - Lists use cursor pagination: `?limit=50&cursor=…` returns `items` and `nextCursor`. Never offset.
 - Every public POST needs an `Idempotency-Key` header, otherwise 400. Same key and same body returns the first response plus
   `Idempotent-Replayed: true`. Same key and different body returns 422 `IDEMPOTENCY_KEY_REUSED`.
+- Exception for transfers: a repeat returns the transfer's current state, not the first response, so a transfer first answered as PENDING
+  shows COMPLETED or REJECTED once it is finished (`send-transfer.md` Q9). A REJECTED transfer uses up its key (Q8).
 
 | Status | When |
 |---|---|
@@ -43,6 +46,8 @@ paths:
 ## Security
 
 JWT resource server with scopes `accounts:read`, `accounts:write`, `transfers:read`, `transfers:write`, `ledger:admin`. A customer sees and
-moves only their own money. Reversals need `ledger:admin`. Services forward the user's JWT.
+moves only their own money. Reversals need `ledger:admin`. Services forward the user's JWT, with one exception: a booking is made with
+the calling service's own identity and a permission to book, because the recovery job retries it without a user (`book-journal-entry.md`
+Q11). The caller still checks that the customer owns the account they send from. Funding from SETTLEMENT needs `ledger:admin` (Q12).
 
 Tests: `@WebMvcTest` for one controller. See `test-rules.md`.

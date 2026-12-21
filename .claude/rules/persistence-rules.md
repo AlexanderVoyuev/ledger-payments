@@ -1,6 +1,7 @@
 ---
 paths:
   - "backend/*/src/main/java/**/adapter/out/persistence/**"
+  - "backend/*/src/main/kotlin/**/adapter/out/persistence/**"
   - "backend/*/src/main/resources/db/migration/**"
   - "backend/postgres/**"
 ---
@@ -10,7 +11,9 @@ paths:
 ## Adapter
 
 - Implements outbound ports only. JPA entities, Spring Data repositories and adapters are package-private and map to and from domain records.
-- Accounts and transfers use JPA. Bookings use `JdbcClient` with explicit SQL (locks, batch inserts).
+- In `ledger-service`, accounts use JPA and bookings use `JdbcClient` with explicit SQL (locks, batch inserts).
+- `transfers-service` uses jOOQ with Kotlin code generated from the Flyway schema, and no JPA (ADR 7). Locks and conflicts are explicit in
+  the SQL: `INSERT … ON CONFLICT DO NOTHING` for keys, `FOR UPDATE SKIP LOCKED` for the recovery job and the outbox relay.
 - A JPA entity never writes a balance column.
 - A booking is one transaction, in this order: lock the accounts with `SELECT … FOR UPDATE` **in sorted account-id order**, check the balance,
   write the entry, the postings (with `balance_after_minor`), the cached balances and the outbox row.
@@ -28,7 +31,8 @@ paths:
 - The schema comes only from Flyway; Hibernate runs with `ddl-auto: validate`.
 - Files live in the service's `src/main/resources/db/migration/`, named `V<yyyyMMddHHmm>__<what>.sql`. Never edit a migration that is on `main`.
 - The database is the last line of defence. Never remove or weaken: the deferred zero-sum trigger, `REVOKE UPDATE, DELETE` on `journal_entry`
-  and `posting`, the overdraft `CHECK`, the `CHECK` that a closed account holds no money, the `CHECK` that only a closed account has a
+  and `posting`, the overdraft `CHECK` on CUSTOMER and FEE accounts (SETTLEMENT, FX and SUSPENSE may go below zero, as
+  `book-journal-entry.md` Q6 decided; record the change in an ADR), the `CHECK` that a closed account holds no money, the `CHECK` that only a closed account has a
   closing time, the unique source id on `journal_entry`.
 
 Tests: `@DataJpaTest` on PostgreSQL through Testcontainers, never H2. See `test-rules.md`.
