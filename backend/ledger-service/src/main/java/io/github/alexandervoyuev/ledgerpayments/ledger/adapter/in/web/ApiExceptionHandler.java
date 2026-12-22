@@ -7,6 +7,7 @@ import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountNotFo
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.CurrencyMismatchException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.IdempotencyKeyReusedException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.InsufficientFundsException;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.InvalidCursorException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.InvalidJournalEntryException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.MissingPermissionException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.UnknownAccountException;
@@ -52,6 +53,11 @@ class ApiExceptionHandler {
 	}
 
 	@ExceptionHandler
+	ProblemDetail invalidCursor(InvalidCursorException ex) {
+		return validationFailed(ex.getMessage());
+	}
+
+	@ExceptionHandler
 	ProblemDetail unsupportedCurrency(UnsupportedCurrencyException ex) {
 		return validationFailed(ex.getMessage());
 	}
@@ -69,7 +75,7 @@ class ApiExceptionHandler {
 
 	@ExceptionHandler
 	ProblemDetail missingPermission(AccessDeniedException ex) {
-		return problem(HttpStatus.FORBIDDEN, "MISSING_PERMISSION", "This sign-in may not change accounts");
+		return problem(HttpStatus.FORBIDDEN, "MISSING_PERMISSION", "This sign-in lacks the permission this request needs");
 	}
 
 	/** The caller may book, but not this entry, for example a service booking from SETTLEMENT. */

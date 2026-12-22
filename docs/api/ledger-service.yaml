@@ -6,7 +6,8 @@ info:
     Describes only what the code implements.
 
     Not built yet:
-    - Scopes, except `accounts:write` for closing an account and `ledger:book` for booking
+    - Scopes, except `accounts:write` for closing an account, `accounts:read` for the posting history and `ledger:book` for
+      booking
     - `traceId` in error bodies
 security:
   - customerToken: []
@@ -103,6 +104,66 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "401":
           description: No customer token, an invalid one, or one without a UUID customer id (`UNAUTHENTICATED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such account, or it belongs to another customer; the two look the same (`ACCOUNT_NOT_FOUND`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /api/v1/accounts/{id}/postings:
+    get:
+      summary: Read an account's posting history
+      description: >-
+        The postings on the account, one page at a time, newest first: in the order they changed its balance, so each
+        balance after follows from the line before it. Under contention two lines can show booking times a moment out of
+        order.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          description: The most lines on the page
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: cursor
+          in: query
+          description: The `nextCursor` of the page before, sent back unchanged. Left out for the first page
+          schema:
+            type: string
+      responses:
+        "200":
+          description: One page of the account's postings, newest first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PostingHistory"
+        "400":
+          description: >-
+            The id is not a UUID, `limit` is not a number from 1 to 100, or `cursor` is not one this history gave
+            (`VALIDATION_FAILED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: No customer token, an invalid one, or one without a UUID customer id (`UNAUTHENTICATED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The sign-in carries no permission to read accounts (`MISSING_PERMISSION`)
           content:
             application/problem+json:
               schema:
@@ -439,6 +500,50 @@ components:
         currency:
           type: string
           enum: [EUR, USD]
+    PostingHistory:
+      type: object
+      required: [items]
+      properties:
+        nextCursor:
+          description: Opaque; send it as `cursor` to read the next page. Left out when there are no more postings
+          type: string
+        items:
+          description: Newest first
+          type: array
+          items:
+            type: object
+            description: >-
+              Only the posting on this account, never the entry's other postings, so no other account shows
+            required: [entryId, bookedAt, kind, amountMinor, currency, balanceAfterMinor]
+            properties:
+              entryId:
+                description: The journal entry this posting belongs to
+                type: string
+                format: uuid
+              bookedAt:
+                description: When the entry was booked, in UTC. Under contention two lines can show times a moment out of order
+                type: string
+                format: date-time
+              kind:
+                description: What booked the posting
+                type: string
+                enum: [TRANSFER, FIRST_MONEY]
+              transferId:
+                description: >-
+                  The transfer's id exactly as the booking service sent it; text, not necessarily a UUID. Left out of a
+                  FIRST_MONEY line
+                type: string
+              amountMinor:
+                description: Negative debits the account, positive credits it; in minor units
+                type: integer
+                format: int64
+              currency:
+                type: string
+                enum: [EUR, USD]
+              balanceAfterMinor:
+                description: The account's balance right after this posting, in minor units
+                type: integer
+                format: int64
     Account:
       type: object
       required: [id, currency, status, ledgerBalanceMinor, availableBalanceMinor, isDefault]

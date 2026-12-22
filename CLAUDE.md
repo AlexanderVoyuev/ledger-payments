@@ -195,18 +195,22 @@ Verify coverage, service boundaries, no AI smells. Update CLAUDE.md or the match
 - UI mockups: https://claude.ai/artifact/BVYhvzwoawfaczHDSnmsDU
 - Architecture decisions: numbered ADRs in `docs/adr/`.
 
-## Status (2026-12-21)
+## Status (2026-12-22)
 
-`docs/specs/open-account.md` is agreed: rules 1 to 7 are implemented, except the rule 2 checks that wait for bookings, and its note from
-`close-account.md` on the permission check; its other note ("first open account") is implemented. `docs/specs/close-account.md` is agreed
-(2026-12-20); rules 1 (the 0.00 EUR row), 2, 4, 5, 6 and 7 are implemented; its rule 3 and the checks that need money wait for bookings.
+`docs/specs/open-account.md` is agreed: rules 1 to 7 are implemented (the rule 2 checks that needed bookings are tested with
+`book-journal-entry.md` and `posting-history.md`), except its note from `close-account.md` on the permission check; its other note
+("first open account") is implemented. `docs/specs/close-account.md` is agreed (2026-12-20); rules 1 to 7
+are implemented; the reversal example of its rule 3 waits for the reversal story.
 Opening and closing share one key store, `account_request`, with a `kind`. `docs/specs/book-journal-entry.md` is agreed (2026-12-21); Rules
 1 to 7 are implemented (Rule 2 with its closed-account counter-example; Rule 3 refuses a FEE account below zero too, and its example, a
 reversal that debits FEE, waits for the reversal story; Rule 5 claims the caller's request id before it locks, ADR 9; Rule 6 refuses a
-sign-in with both scopes, Q17; Rule 7 with Q21's kind per booker). Q14 to Q18 were added the same day, Q19 to Q21 on 2026-12-22. It also
-carries the acceptance tests of `close-account.md` rule 3 (its booking to a closed account is tested in Rule 2), the 0.01 EUR row and
-closing race of its rule 1, and the counter-example of `open-account.md` rule 2; the "no postings" check of that rule moves to the posting
-history story.
+sign-in with both scopes, Q17; Rule 7 with Q21's kind per booker). Q14 to Q18 were added the same day, Q19 to Q21 on 2026-12-22. Its
+tests also cover a booking to a closed account (`close-account.md` rule 3, tested in Rules 2 and 7) and the counter-example of
+`open-account.md` rule 2, whose "no postings" check moved to the posting history story; the rest of `close-account.md` rules 1 and 3 is
+tested in `CloseAccountIT`.
+`docs/specs/posting-history.md` is agreed (2026-12-22), with Q1 to Q10; Rules 1 to 4 are implemented. Its Rule 1 carries
+the "no postings" check of `open-account.md` rule 2, and orders lines by the order they changed the balance, not by booking time (Q1).
+Its Rule 2 shows the transfer id as the caller sent it, as text (Q10).
 `docs/specs/send-transfer.md` is agreed (2026-12-21), for `transfers-service` in Kotlin (ADR 7); none of its rules is implemented, and it
 waits for booking; Q12 (at most 1,000,000.00 per transfer, fee included) was added the same day. Nothing else is built yet. Update this
 section when a spec or rule changes state.

@@ -1,5 +1,7 @@
 package io.github.alexandervoyuev.ledgerpayments.ledger.adapter.out.persistence;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -7,22 +9,28 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.out.JournalRepository;
+import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.out.PostingHistoryRepository;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountKind;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.BookedEntry;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.BookedPosting;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.BookingKind;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.BookingSource;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Currency;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.HistoryCursor;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.InvalidCursorException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.LockedAccount;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Money;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Posting;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.PostingLine;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 @Repository
-class JournalPersistenceAdapter implements JournalRepository {
+class JournalPersistenceAdapter implements JournalRepository, PostingHistoryRepository {
 
 	private final JdbcClient jdbc;
 
@@ -69,29 +77,70 @@ class JournalPersistenceAdapter implements JournalRepository {
 
 	@Override
 	public BookedEntry findBooked(BookingSource source) {
-		List<StoredPosting> rows = jdbc.sql("""
-				SELECT e.id, e.booked_at, p.account_id, p.amount_minor, p.currency, p.balance_after_minor
+		List<PostingLine> rows = jdbc.sql(POSTING_LINE_COLUMNS + """
 				FROM journal_entry e JOIN posting p ON p.entry_id = e.id
 				WHERE e.source = :source AND e.source_id = :sourceId AND e.kind = :kind
 				ORDER BY p.position""")
 			.param("source", source.caller())
 			.param("sourceId", source.callerId())
 			.param("kind", source.kind().name())
-			.query((row, n) -> {
-				Currency currency = Currency.valueOf(row.getString("currency"));
-				return new StoredPosting(row.getObject("id", UUID.class),
-						row.getObject("booked_at", OffsetDateTime.class).toInstant(),
-						new BookedPosting(new Posting(row.getObject("account_id", UUID.class),
-								new Money(row.getLong("amount_minor"), currency)),
-								new Money(row.getLong("balance_after_minor"), currency)));
-			})
+			.query((row, n) -> postingLine(row))
 			.list();
-		StoredPosting first = rows.getFirst();
-		return new BookedEntry(first.entryId(), first.bookedAt(), rows.stream().map(StoredPosting::posting).toList());
+		PostingLine first = rows.getFirst();
+		return new BookedEntry(first.entryId(), first.bookedAt(), rows.stream().map(PostingLine::posting).toList());
 	}
 
-	/** One row of a stored entry: the entry's id and time, with one of its postings. */
-	private record StoredPosting(UUID entryId, Instant bookedAt, BookedPosting posting) {
+	/**
+	 * Ordered by {@code seq}, the order the postings changed the balance, never by {@code booked_at} (ADR 10). A keyset
+	 * query, never an offset: a page after a cursor starts below its posting's {@code seq}, so postings booked meanwhile
+	 * are neither skipped nor repeated (Rule 4).
+	 */
+	@Override
+	public List<PostingLine> findNewestFirst(UUID accountId, Optional<HistoryCursor> after, int limit) {
+		Optional<Long> afterSeq = after.map(cursor -> seqOf(accountId, cursor.entryId()));
+		String belowCursor = afterSeq.isPresent() ? """
+				AND p.seq < :afterSeq
+				""" : "";
+		JdbcClient.StatementSpec query = jdbc.sql(POSTING_LINE_COLUMNS + """
+				FROM posting p JOIN journal_entry e ON e.id = p.entry_id
+				WHERE p.account_id = :accountId
+				""" + belowCursor + """
+				ORDER BY p.seq DESC LIMIT :limit""")
+			.param("accountId", accountId)
+			.param("limit", limit);
+		afterSeq.ifPresent(seq -> query.param("afterSeq", seq));
+		return query.query((row, n) -> postingLine(row)).list();
+	}
+
+	/** Where the entry's posting stands in the account's history. An entry without one there gave no cursor (Rule 4). */
+	private long seqOf(UUID accountId, UUID entryId) {
+		return jdbc.sql("SELECT seq FROM posting WHERE account_id = :accountId AND entry_id = :entryId")
+			.param("accountId", accountId)
+			.param("entryId", entryId)
+			.query(Long.class)
+			.optional()
+			.orElseThrow(InvalidCursorException::new);
+	}
+
+	/** One posting row: its account, its amount and the balance after it, all in the posting's currency. */
+	private static BookedPosting bookedPosting(ResultSet row) throws SQLException {
+		Currency currency = Currency.valueOf(row.getString("currency"));
+		return new BookedPosting(new Posting(row.getObject("account_id", UUID.class),
+				new Money(row.getLong("amount_minor"), currency)), new Money(row.getLong("balance_after_minor"), currency));
+	}
+
+	/** What {@link #postingLine} reads: a posting {@code p} joined to its entry {@code e}. */
+	private static final String POSTING_LINE_COLUMNS = """
+			SELECT e.id, e.booked_at, e.source, e.source_id, e.kind,
+			       p.account_id, p.amount_minor, p.currency, p.balance_after_minor
+			""";
+
+	/** One posting row joined to its entry: the entry's id, time and source, with the posting. */
+	private static PostingLine postingLine(ResultSet row) throws SQLException {
+		return new PostingLine(row.getObject("id", UUID.class), row.getObject("booked_at", OffsetDateTime.class).toInstant(),
+				new BookingSource(row.getString("source"), row.getString("source_id"),
+						BookingKind.valueOf(row.getString("kind"))),
+				bookedPosting(row));
 	}
 
 	/** Runs inside the booking's transaction, after {@link #lockAccounts} locked every account it writes. */

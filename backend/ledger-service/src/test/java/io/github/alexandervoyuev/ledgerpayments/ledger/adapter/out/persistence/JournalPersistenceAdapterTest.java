@@ -2,6 +2,7 @@ package io.github.alexandervoyuev.ledgerpayments.ledger.adapter.out.persistence;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -9,6 +10,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -27,10 +29,13 @@ import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Booker;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.BookingKind;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.BookingSource;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Currency;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.HistoryCursor;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.InvalidCursorException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.JournalEntry;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.LockedAccount;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Money;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Posting;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.PostingLine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -159,6 +164,111 @@ class JournalPersistenceAdapterTest {
 		assertThat(journal.findBooked(t1)).isEqualTo(new BookedEntry(e1, bookedAt,
 				List.of(new BookedPosting(new Posting(anna, new Money(-5050, Currency.EUR)), new Money(5050, Currency.EUR)),
 						new BookedPosting(new Posting(john, new Money(5050, Currency.EUR)), new Money(5050, Currency.EUR)))));
+	}
+
+	/**
+	 * Newest first is the order the postings changed the account's balance, not the order of their bookings' times
+	 * (posting-history.md Rule 1, Q1). A booking takes its time before it locks (ADR 9), so T1 here took the earlier time
+	 * and still changed Anna's balance after T2: its line comes first, with the balance after it, 70.00 EUR.
+	 */
+	@Test
+	void readsAnAccountsPostingsNewestFirstInTheOrderTheyChangedItsBalance() {
+		UUID anna = UUID.randomUUID();
+		UUID john = UUID.randomUUID();
+		UUID maria = UUID.randomUUID();
+		accounts.save(Account.open(anna, UUID.randomUUID(), Currency.EUR, 0, OPENED_AT));
+		accounts.save(Account.open(john, UUID.randomUUID(), Currency.EUR, 0, OPENED_AT));
+		accounts.save(Account.open(maria, UUID.randomUUID(), Currency.EUR, 0, OPENED_AT));
+		fundFromSettlement(anna, 10000);
+		JournalEntry t1 = new JournalEntry(List.of(new Posting(anna, new Money(-1000, Currency.EUR)),
+				new Posting(john, new Money(1000, Currency.EUR))));
+		JournalEntry t2 = new JournalEntry(List.of(new Posting(anna, new Money(-2000, Currency.EUR)),
+				new Posting(maria, new Money(2000, Currency.EUR))));
+		Instant t1BookedAt = BOOKED_AT.plusSeconds(1);
+		Instant t2BookedAt = BOOKED_AT.plusSeconds(2);
+
+		book(t2, t2BookedAt);
+		book(t1, t1BookedAt);
+
+		assertThat(journal.findNewestFirst(anna, Optional.empty(), 50)).extracting(PostingLine::posting).containsExactly(
+				new BookedPosting(new Posting(anna, new Money(-1000, Currency.EUR)), new Money(7000, Currency.EUR)),
+				new BookedPosting(new Posting(anna, new Money(-2000, Currency.EUR)), new Money(8000, Currency.EUR)),
+				new BookedPosting(new Posting(anna, new Money(10000, Currency.EUR)), new Money(10000, Currency.EUR)));
+	}
+
+	/**
+	 * Each line carries the booking that made it: its entry, its time, and who booked it with which id and kind
+	 * (posting-history.md Rule 2). The transfer's id is kept as the caller sent it (Q10).
+	 */
+	@Test
+	void readsWhatBookedEachPostingOnTheAccount() {
+		UUID anna = UUID.randomUUID();
+		UUID john = UUID.randomUUID();
+		accounts.save(Account.open(anna, UUID.randomUUID(), Currency.EUR, 0, OPENED_AT));
+		accounts.save(Account.open(john, UUID.randomUUID(), Currency.EUR, 0, OPENED_AT));
+		UUID settlement = jdbc.sql("SELECT id FROM account WHERE kind = 'SETTLEMENT' AND currency = 'EUR'")
+			.query(UUID.class)
+			.single();
+		BookingSource funding = new BookingSource("officer-1", "officer-request-42", BookingKind.FIRST_MONEY);
+		BookingSource transfer = new BookingSource("transfers-service", "T-42", BookingKind.TRANSFER);
+		Instant transferredAt = BOOKED_AT.plusSeconds(1);
+
+		UUID fundingEntry = book(new JournalEntry(List.of(new Posting(settlement, new Money(-10000, Currency.EUR)),
+				new Posting(anna, new Money(10000, Currency.EUR)))), funding, BOOKED_AT, Booker.OFFICER);
+		UUID transferEntry = book(new JournalEntry(List.of(new Posting(anna, new Money(-5000, Currency.EUR)),
+				new Posting(john, new Money(5000, Currency.EUR)))), transfer, transferredAt, Booker.SERVICE);
+
+		assertThat(journal.findNewestFirst(anna, Optional.empty(), 50)).containsExactly(
+				new PostingLine(transferEntry, transferredAt, transfer,
+						new BookedPosting(new Posting(anna, new Money(-5000, Currency.EUR)), new Money(5000, Currency.EUR))),
+				new PostingLine(fundingEntry, BOOKED_AT, funding,
+						new BookedPosting(new Posting(anna, new Money(10000, Currency.EUR)), new Money(10000, Currency.EUR))));
+	}
+
+	/**
+	 * A page starts after the cursor's posting and reads at most the lines asked for (posting-history.md Rule 4), so
+	 * paging neither skips nor repeats a posting. John's postings are booked in between, and never show on Anna's pages.
+	 */
+	@Test
+	void readsAtMostTheLinesAskedForStartingAfterTheCursorsPosting() {
+		UUID anna = UUID.randomUUID();
+		UUID john = UUID.randomUUID();
+		accounts.save(Account.open(anna, UUID.randomUUID(), Currency.EUR, 0, OPENED_AT));
+		accounts.save(Account.open(john, UUID.randomUUID(), Currency.EUR, 0, OPENED_AT));
+		fundFromSettlement(anna, 10000);
+		fundFromSettlement(john, 10000);
+		book(new JournalEntry(List.of(new Posting(anna, new Money(-1000, Currency.EUR)),
+				new Posting(john, new Money(1000, Currency.EUR)))), BOOKED_AT.plusSeconds(1));
+		book(new JournalEntry(List.of(new Posting(anna, new Money(-2000, Currency.EUR)),
+				new Posting(john, new Money(2000, Currency.EUR)))), BOOKED_AT.plusSeconds(2));
+		List<PostingLine> firstPage = journal.findNewestFirst(anna, Optional.empty(), 2);
+		HistoryCursor afterP2 = new HistoryCursor(anna, firstPage.getLast().entryId());
+
+		List<PostingLine> nextPage = journal.findNewestFirst(anna, Optional.of(afterP2), 2);
+
+		assertThat(firstPage).extracting(PostingLine::posting).containsExactly(
+				new BookedPosting(new Posting(anna, new Money(-2000, Currency.EUR)), new Money(7000, Currency.EUR)),
+				new BookedPosting(new Posting(anna, new Money(-1000, Currency.EUR)), new Money(9000, Currency.EUR)));
+		assertThat(nextPage).extracting(PostingLine::posting).containsExactly(
+				new BookedPosting(new Posting(anna, new Money(10000, Currency.EUR)), new Money(10000, Currency.EUR)));
+	}
+
+	/**
+	 * A cursor that names Anna's account and an entry with no posting on it is not one this service gave (posting-history.md
+	 * Rule 4). An empty page would look like the end of her history.
+	 */
+	@Test
+	void refusesACursorWhoseEntryHasNoPostingOnTheAccount() {
+		UUID anna = UUID.randomUUID();
+		UUID john = UUID.randomUUID();
+		accounts.save(Account.open(anna, UUID.randomUUID(), Currency.EUR, 0, OPENED_AT));
+		accounts.save(Account.open(john, UUID.randomUUID(), Currency.EUR, 0, OPENED_AT));
+		fundFromSettlement(anna, 10000);
+		fundFromSettlement(john, 10000);
+		UUID johnsEntry = journal.findNewestFirst(john, Optional.empty(), 1).getFirst().entryId();
+
+		assertThatExceptionOfType(InvalidCursorException.class)
+			.isThrownBy(() -> journal.findNewestFirst(anna, Optional.of(new HistoryCursor(anna, johnsEntry)), 50));
 	}
 
 	/**
@@ -314,6 +424,20 @@ class JournalPersistenceAdapterTest {
 		journal.claim(entry.id(), new BookingSource("transfers-service", UUID.randomUUID().toString(), BookingKind.TRANSFER),
 				entry.bookedAt());
 		journal.save(entry);
+	}
+
+	/** Books a transfer as the service does: claims its id at {@code bookedAt}, then locks, checks and saves. */
+	private void book(JournalEntry entry, Instant bookedAt) {
+		book(entry, new BookingSource("transfers-service", UUID.randomUUID().toString(), BookingKind.TRANSFER), bookedAt,
+				Booker.SERVICE);
+	}
+
+	/** Books as {@code booker} for {@code source}, and returns the new entry's id. */
+	private UUID book(JournalEntry entry, BookingSource source, Instant bookedAt, Booker booker) {
+		UUID entryId = UUID.randomUUID();
+		journal.claim(entryId, source, bookedAt);
+		journal.save(entry.book(entryId, bookedAt, journal.lockAccounts(entry.accountIds()), booker));
+		return entryId;
 	}
 
 	/**

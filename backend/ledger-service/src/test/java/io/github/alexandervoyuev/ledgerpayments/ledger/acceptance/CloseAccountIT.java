@@ -23,6 +23,8 @@ import io.github.alexandervoyuev.ledgerpayments.ledger.TestTokens;
 import io.github.alexandervoyuev.ledgerpayments.ledger.TestcontainersConfiguration;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.RepeatedTest;
+import org.junit.jupiter.api.RepetitionInfo;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -68,18 +70,21 @@ class CloseAccountIT {
     @DisplayName("Rule 1: Must close only an account with a zero balance")
     class Rule1 {
 
-        // The 0.01 EUR row and the same-moment example wait for the booking story (see the spec): until bookings exist,
-        // no account can hold money.
         @ParameterizedTest(name = "holds {0} minor units: {1}")
         @CsvSource(delimiter = '|', textBlock = """
                 # Anna's EUR account holds, in minor units | outcome
                 0                                          | closed
+                # one minor unit
+                1                                          | refused: account not empty; stays open
                 """)
         void closesOnlyAnAccountWithAZeroBalance(long balanceMinor, String outcome) {
             String anna = UUID.randomUUID().toString();
             MvcTestResult opened = openAccount(anna, "EUR");
             assertThat(opened).hasStatus(201);
             String accountId = body(opened).required("id").asString();
+            if (balanceMinor > 0) {
+                fund(accountId, balanceMinor);
+            }
             assertThat(getAccount(anna, accountId).required("ledgerBalanceMinor").longValue()).isEqualTo(balanceMinor);
 
             MvcTestResult response = closeAccount(anna, accountId);
@@ -95,7 +100,59 @@ class CloseAccountIT {
                     assertThat(account.required("ledgerBalanceMinor").longValue()).isEqualTo(0L);
                     assertThat(account.required("availableBalanceMinor").longValue()).isEqualTo(0L);
                 }
+                case "refused: account not empty; stays open" -> {
+                    assertThat(response).hasStatus(422).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+                    assertThat(body(response).path("code").asString()).isEqualTo("ACCOUNT_NOT_EMPTY");
+                    assertThat(getAccount(anna, accountId).required("status").asString()).isEqualTo("OPEN");
+                    assertThat(balance(anna, accountId)).isEqualTo(1L);
+                }
                 default -> throw new IllegalArgumentException(outcome);
+            }
+        }
+
+        // Which one comes first is up to the database, so the race is run 20 times, each with accounts of its own. Closing
+        // does more before it locks, so John first reads his account 0 to 4 times: otherwise the booking always wins.
+        @RepeatedTest(20)
+        @DisplayName("The one where Anna closes her account at 0.00 EUR at the same moment as a transfer of 50.00 EUR from John "
+                + "reaches it (John −50.50, Anna +50.00, FEE +0.50). Either the booking comes first, and closing is refused because "
+                + "Anna holds 50.00 EUR; or closing comes first, and the booking is refused, and nothing is booked. Never a closed "
+                + "account holding 50.00 EUR.")
+        void neverClosesAnAccountWhileATransferReachesIt(RepetitionInfo round) throws Exception {
+            String anna = UUID.randomUUID().toString();
+            String john = UUID.randomUUID().toString();
+            String annas = openAccountId(anna, "EUR");
+            String johns = openAccountId(john, "EUR");
+            String fee = bankAccountId("FEE");
+            fund(johns, 5050);
+            long feeBefore = bankAccountBalance(fee);
+
+            List<MvcTestResult> answers = atTheSameMoment(() -> closeAccount(anna, annas),
+                    () -> {
+                        for (int i = 0; i < round.getCurrentRepetition() % 5; i++) {
+                            getAccount(john, johns);
+                        }
+                        return book(TestTokens.serviceTokenFor("transfers-service"), "TRANSFER",
+                                Map.of(johns, -5050L, annas, 5000L, fee, 50L));
+                    });
+
+            MvcTestResult closing = answers.get(0);
+            MvcTestResult booking = answers.get(1);
+            if (booking.getResponse().getStatus() == 201) {
+                assertThat(closing).hasStatus(422);
+                assertThat(body(closing).path("code").asString()).isEqualTo("ACCOUNT_NOT_EMPTY");
+                assertThat(getAccount(anna, annas).required("status").asString()).isEqualTo("OPEN");
+                assertThat(balance(anna, annas)).isEqualTo(5000L);
+                assertThat(balance(john, johns)).isEqualTo(0L);
+                assertThat(bankAccountBalance(fee) - feeBefore).isEqualTo(50L);
+            }
+            else {
+                assertThat(booking).hasStatus(422);
+                assertThat(body(booking).path("code").asString()).isEqualTo("ACCOUNT_CLOSED");
+                assertThat(closing).hasStatus(200);
+                assertThat(getAccount(anna, annas).required("status").asString()).isEqualTo("CLOSED");
+                assertThat(balance(anna, annas)).isEqualTo(0L);
+                assertThat(balance(john, johns)).isEqualTo(5050L);
+                assertThat(bankAccountBalance(fee) - feeBefore).isEqualTo(0L);
             }
         }
 
@@ -177,6 +234,69 @@ class CloseAccountIT {
             assertThat(account.required("status").asString()).isEqualTo("OPEN");
             assertThat(account.required("ledgerBalanceMinor").longValue()).isEqualTo(0L);
             assertThat(account.required("availableBalanceMinor").longValue()).isEqualTo(0L);
+        }
+
+    }
+
+    // The first two examples, a booking to a closed account, are tested in BookJournalEntryIT Rule 2: the ledger sees a
+    // first attempt after closing and a late retry of one never booked as the same request. The reversal example waits
+    // for the reversal story.
+    @Nested
+    @DisplayName("Rule 3: Must refuse any booking that touches a closed account")
+    class Rule3 {
+
+        @Test
+        @DisplayName("The one where Anna's closed account is the sender. A booking from it is refused in the same way; a balance of "
+                + "0.00 EUR would refuse it anyway, but the reason given is \"account closed\".")
+        void refusesABookingFromAClosedAccountAsAccountClosed() {
+            String anna = UUID.randomUUID().toString();
+            String john = UUID.randomUUID().toString();
+            String annas = openAccountId(anna, "EUR");
+            String johns = openAccountId(john, "EUR");
+            String fee = bankAccountId("FEE");
+            assertThat(closeAccount(anna, annas)).hasStatus(200);
+            long feeBefore = bankAccountBalance(fee);
+
+            MvcTestResult booking = book(TestTokens.serviceTokenFor("transfers-service"), "TRANSFER",
+                    Map.of(annas, -5050L, johns, 5000L, fee, 50L));
+
+            assertThat(booking).hasStatus(422).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+            assertThat(body(booking).path("code").asString()).isEqualTo("ACCOUNT_CLOSED");
+            assertThat(balance(anna, annas)).isEqualTo(0L);
+            assertThat(balance(john, johns)).isEqualTo(0L);
+            assertThat(bankAccountBalance(fee) - feeBefore).isEqualTo(0L);
+        }
+
+        // The ledger never learns that the first answer was lost: transfers-service sends the same request again.
+        @Test
+        @DisplayName("Counter-example: The one where Anna sent all 50.50 EUR to John (Anna −50.50, John +50.00, FEE +0.50), the "
+                + "booking happened but its answer timed out, so the transfer is PENDING. Anna, now at 0.00 EUR, closes her account. "
+                + "When the recovery job retries with the same key, it gets the booking that already exists, not \"account closed\", "
+                + "and the transfer ends COMPLETED. A repeat of a booking already made is not a new booking (CLAUDE.md rule 7).")
+        void answersARetryAfterClosingWithTheBookingThatExists() {
+            String anna = UUID.randomUUID().toString();
+            String john = UUID.randomUUID().toString();
+            String annas = openAccountId(anna, "EUR");
+            String johns = openAccountId(john, "EUR");
+            String fee = bankAccountId("FEE");
+            fund(annas, 5050);
+            long feeBefore = bankAccountBalance(fee);
+            String transfersService = TestTokens.serviceTokenFor("transfers-service");
+            String t1 = UUID.randomUUID().toString();
+            Map<String, Long> amounts = Map.of(annas, -5050L, johns, 5000L, fee, 50L);
+            MvcTestResult first = book(transfersService, t1, "TRANSFER", amounts);
+            assertThat(first).hasStatus(201).doesNotContainHeader(REPLAYED);
+            assertThat(closeAccount(anna, annas)).hasStatus(200);
+
+            MvcTestResult retry = book(transfersService, t1, "TRANSFER", amounts);
+
+            assertThat(retry).hasStatus(201).hasHeader(REPLAYED, "true");
+            assertThat(body(retry)).isEqualTo(body(first));
+            // Booked once, and Anna's account stays closed.
+            assertThat(getAccount(anna, annas).required("status").asString()).isEqualTo("CLOSED");
+            assertThat(balance(anna, annas)).isEqualTo(0L);
+            assertThat(balance(john, johns)).isEqualTo(5000L);
+            assertThat(bankAccountBalance(fee) - feeBefore).isEqualTo(50L);
         }
 
     }
@@ -427,23 +547,6 @@ class CloseAccountIT {
             assertThat(account.required("ledgerBalanceMinor").longValue()).isEqualTo(0L);
         }
 
-        /** Sends both requests at once, and returns their answers in the order given. */
-        private List<MvcTestResult> atTheSameMoment(Callable<MvcTestResult> one, Callable<MvcTestResult> other)
-                throws Exception {
-            CyclicBarrier sameMoment = new CyclicBarrier(2);
-            try (ExecutorService clients = Executors.newVirtualThreadPerTaskExecutor()) {
-                Future<MvcTestResult> oneSent = clients.submit(() -> {
-                    sameMoment.await(10, TimeUnit.SECONDS);
-                    return one.call();
-                });
-                Future<MvcTestResult> otherSent = clients.submit(() -> {
-                    sameMoment.await(10, TimeUnit.SECONDS);
-                    return other.call();
-                });
-                return List.of(oneSent.get(30, TimeUnit.SECONDS), otherSent.get(30, TimeUnit.SECONDS));
-            }
-        }
-
     }
 
     @Nested
@@ -580,6 +683,68 @@ class CloseAccountIT {
             }
         }
 
+    }
+
+    /** Sends both requests at once, and returns their answers in the order given. */
+    private List<MvcTestResult> atTheSameMoment(Callable<MvcTestResult> one, Callable<MvcTestResult> other)
+            throws Exception {
+        CyclicBarrier sameMoment = new CyclicBarrier(2);
+        try (ExecutorService clients = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<MvcTestResult> oneSent = clients.submit(() -> {
+                sameMoment.await(10, TimeUnit.SECONDS);
+                return one.call();
+            });
+            Future<MvcTestResult> otherSent = clients.submit(() -> {
+                sameMoment.await(10, TimeUnit.SECONDS);
+                return other.call();
+            });
+            return List.of(oneSent.get(30, TimeUnit.SECONDS), otherSent.get(30, TimeUnit.SECONDS));
+        }
+    }
+
+    /** The first money: a bank officer books it from SETTLEMENT (`book-journal-entry.md` Rule 7). */
+    private void fund(String accountId, long amountMinor) {
+        assertThat(book(TestTokens.officerTokenFor(UUID.randomUUID().toString()), "FIRST_MONEY",
+                Map.of(bankAccountId("SETTLEMENT"), -amountMinor, accountId, amountMinor))).hasStatus(201);
+    }
+
+    private long balance(String customerId, String accountId) {
+        return getAccount(customerId, accountId).required("ledgerBalanceMinor").longValue();
+    }
+
+    /** Books one entry in EUR through the internal API: each account with its signed amount in minor units. */
+    private MvcTestResult book(String token, String kind, Map<String, Long> amounts) {
+        return book(token, UUID.randomUUID().toString(), kind, amounts);
+    }
+
+    private MvcTestResult book(String token, String requestId, String kind, Map<String, Long> amounts) {
+        List<Map<String, Object>> postings = amounts.entrySet().stream()
+                .map(posting -> Map.<String, Object>of("accountId", posting.getKey(), "amountMinor", posting.getValue(),
+                        "currency", "EUR"))
+                .toList();
+        return mvc.post().uri("/internal/bookings")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .header(IDEMPOTENCY_KEY, requestId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("kind", kind, "postings", postings)))
+                .exchange();
+    }
+
+    private String bankAccountId(String kind) {
+        return internal("/internal/accounts?kind=" + kind + "&currency=EUR").required("items").get(0).required("id")
+                .asString();
+    }
+
+    private long bankAccountBalance(String accountId) {
+        return internal("/internal/accounts/" + accountId).required("ledgerBalanceMinor").longValue();
+    }
+
+    private JsonNode internal(String uri) {
+        MvcTestResult response = mvc.get().uri(uri)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestTokens.serviceTokenFor("transfers-service"))
+                .exchange();
+        assertThat(response).hasStatus(200);
+        return body(response);
     }
 
     private String openAccountId(String customerId, String currency) {
