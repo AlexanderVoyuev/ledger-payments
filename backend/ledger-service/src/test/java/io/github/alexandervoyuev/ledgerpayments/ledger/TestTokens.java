@@ -44,6 +44,11 @@ public class TestTokens {
 		return sign(customerId, "accounts:read", Instant.now(), KEYS.getPrivate());
 	}
 
+	/** Valid, but may only use transfers: it carries no permission to read accounts. */
+	public static String transfersOnlyTokenFor(String customerId) {
+		return sign(customerId, "transfers:read transfers:write", Instant.now(), KEYS.getPrivate());
+	}
+
 	/** Issued two hours ago, so it expired an hour ago. */
 	public static String expiredTokenFor(String customerId) {
 		return sign(customerId, READ_AND_WRITE, Instant.now().minusSeconds(7200), KEYS.getPrivate());

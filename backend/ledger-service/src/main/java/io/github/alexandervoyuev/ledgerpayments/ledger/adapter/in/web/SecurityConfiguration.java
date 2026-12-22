@@ -27,7 +27,8 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
  * Two kinds of caller. On {@code /internal/**} another service signs in as itself, not as a customer, and needs the
  * {@code ledger:book} scope (book-journal-entry.md Q11); a bank officer with {@code ledger:admin} may book as well
  * (Q12). Everywhere else a request needs a customer token that names the
- * customer by a UUID in its {@code sub} claim, and closing an account also needs the {@code accounts:write} scope. A
+ * customer by a UUID in its {@code sub} claim. Closing an account also needs the {@code accounts:write} scope, and
+ * reading its posting history the {@code accounts:read} scope (posting-history.md Rule 3). A
  * refusal, whether the token is missing or invalid or lacks the scope, goes through {@link ApiExceptionHandler}, so it
  * has the same problem body as every other error.
  */
@@ -70,6 +71,10 @@ class SecurityConfiguration {
 		return statelessBearer(http.authorizeHttpRequests(requests -> requests
 				// Closing cannot be undone, so a read-only sign-in may not do it (close-account.md Rule 2).
 				.requestMatchers(HttpMethod.POST, "/api/v1/accounts/*/close").hasAuthority("SCOPE_accounts:write")
+				// The history needs the permission to read accounts (posting-history.md Rule 3). Every method: Spring
+				// MVC answers HEAD with the GET handler. Reading the account itself does not check it yet; only this
+				// spec asks for it.
+				.requestMatchers("/api/v1/accounts/*/postings").hasAuthority("SCOPE_accounts:read")
 				.anyRequest().authenticated()), SecurityConfiguration::requireCustomerId, exceptionResolver);
 	}
 

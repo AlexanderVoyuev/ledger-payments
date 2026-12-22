@@ -23,6 +23,9 @@ paths:
 - A read before a lock must not leave a managed entity behind: an adapter detaches what it maps, so the locked read sees committed state.
   Otherwise JPA answers a later query in the same transaction from its old copy, even after `FOR UPDATE`.
 - Never UPDATE or DELETE `journal_entry` or `posting`.
+- Order an account's postings by `posting.seq`, never by `journal_entry.booked_at` (ADR 10). `seq` follows the balances only
+  because postings are inserted while their booking holds its accounts' locks, and its sequence is never cached above 1:
+  keep both.
 - Amount columns are `bigint` minor units, named `*_minor`, next to a currency column.
 - Lists use a cursor (keyset) query, never `OFFSET`.
 - Ids of another service's entities are stored without foreign keys. Never connect to another service's database.
@@ -35,6 +38,7 @@ paths:
   and `posting`, the overdraft `CHECK` on CUSTOMER and FEE accounts (SETTLEMENT, FX and SUSPENSE may go below zero, as
   `book-journal-entry.md` Q6 decided, ADR 8), the `CHECK` that a closed account holds no money, the `CHECK` that only a closed account has a
   closing time, the foreign key that keeps a posting in its account's currency (`posting_in_account_currency`), the unique source id on
-  `journal_entry` (`journal_entry_one_per_request`).
+  `journal_entry` (`journal_entry_one_per_request`), the order of postings: `posting.seq` generated always and unique
+  (`posting_seq_unique`), with its sequence's cache of 1 (ADR 10).
 
 Tests: `@DataJpaTest` on PostgreSQL through Testcontainers, never H2. See `test-rules.md`.
