@@ -1,0 +1,7 @@
+# Test-only settings, loaded beside src/main/resources/application.yaml.
+spring:
+  test:
+    database:
+      # Never swap the real PostgreSQL for an embedded database (test-rules.md: never use H2). Slice tests such as
+      # @DataJpaTest keep the database that TestcontainersConfiguration connects to as ledger_app.
+      replace: none

@@ -23,11 +23,17 @@ class AccountEntity {
 
 	static final String CLOSED = "CLOSED";
 
+	/** The {@code kind} of every account a customer opens; the database sets it. */
+	static final String CUSTOMER = "CUSTOMER";
+
 	@Id
 	private UUID id;
 
 	@Column(updatable = false)
 	private UUID ownerId;
+
+	@Column(insertable = false, updatable = false)
+	private String kind;
 
 	@Enumerated(EnumType.STRING)
 	@Column(updatable = false)
@@ -65,12 +71,17 @@ class AccountEntity {
 	}
 
 	Account toDomain() {
-		AccountStatus accountStatus = switch (status) {
+		return new Account(id, ownerId, new Money(balanceMinor, currency), isDefault, openedAt,
+				accountStatus(id, status, closedAt));
+	}
+
+	/** The {@code status} and {@code closed_at} columns as the domain's state; the booking's lock reads them too. */
+	static AccountStatus accountStatus(UUID id, String status, Instant closedAt) {
+		return switch (status) {
 			case OPEN -> new AccountStatus.Open();
 			case CLOSED -> new AccountStatus.Closed(closedAt);
 			default -> throw new IllegalStateException("Unknown account status " + status + " of account " + id);
 		};
-		return new Account(id, ownerId, new Money(balanceMinor, currency), isDefault, openedAt, accountStatus);
 	}
 
 }

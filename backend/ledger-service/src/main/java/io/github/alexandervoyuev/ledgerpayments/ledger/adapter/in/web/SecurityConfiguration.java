@@ -5,11 +5,16 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
+import org.springframework.core.convert.converter.Converter;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
+import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
@@ -19,29 +24,64 @@ import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
 /**
- * Every request needs a valid signed customer token that names the customer by a UUID in its {@code sub} claim. Closing an
- * account also needs the {@code accounts:write} scope. A refusal, whether the token is missing or invalid or lacks the
- * scope, goes through {@link ApiExceptionHandler}, so it has the same problem body as every other error.
+ * Two kinds of caller. On {@code /internal/**} another service signs in as itself, not as a customer, and needs the
+ * {@code ledger:book} scope (book-journal-entry.md Q11); a bank officer with {@code ledger:admin} may book as well
+ * (Q12). Everywhere else a request needs a customer token that names the
+ * customer by a UUID in its {@code sub} claim, and closing an account also needs the {@code accounts:write} scope. A
+ * refusal, whether the token is missing or invalid or lacks the scope, goes through {@link ApiExceptionHandler}, so it
+ * has the same problem body as every other error.
  */
 @Configuration(proxyBeanMethods = false)
 class SecurityConfiguration {
 
 	private static final JwtAuthenticationConverter AUTHENTICATION = new JwtAuthenticationConverter();
 
+	/** Checked first, so a service's token, whose {@code sub} names the service, never reaches the customer chain. */
 	@Bean
-	SecurityFilterChain securityFilterChain(HttpSecurity http,
+	@Order(1)
+	SecurityFilterChain internalSecurityFilterChain(HttpSecurity http,
 			@Qualifier("handlerExceptionResolver") HandlerExceptionResolver exceptionResolver) {
+		return statelessBearer(http.securityMatcher("/internal/**")
+			.authorizeHttpRequests(requests -> requests
+				// A service books, and a bank officer books the first money from SETTLEMENT (book-journal-entry.md Rule 7,
+				// Q12), but no identity is both (Rule 6, Q17).
+				.requestMatchers(HttpMethod.POST, "/internal/bookings")
+				.access((caller, request) -> new AuthorizationDecision(isEitherServiceOrOfficer(caller.get())))
+				.anyRequest().hasAuthority("SCOPE_ledger:book")), AUTHENTICATION::convert, exceptionResolver);
+	}
+
+	/**
+	 * A sign-in with exactly one of the permission to book and the officer's permission. One with both is misconfigured
+	 * and books nothing, so neither permission wins (book-journal-entry.md Q17).
+	 */
+	private static boolean isEitherServiceOrOfficer(Authentication caller) {
+		long permissions = caller.getAuthorities()
+			.stream()
+			.map(GrantedAuthority::getAuthority)
+			.filter(authority -> authority.equals("SCOPE_ledger:book") || authority.equals("SCOPE_ledger:admin"))
+			.count();
+		return permissions == 1;
+	}
+
+	@Bean
+	@Order(2)
+	SecurityFilterChain customerSecurityFilterChain(HttpSecurity http,
+			@Qualifier("handlerExceptionResolver") HandlerExceptionResolver exceptionResolver) {
+		return statelessBearer(http.authorizeHttpRequests(requests -> requests
+				// Closing cannot be undone, so a read-only sign-in may not do it (close-account.md Rule 2).
+				.requestMatchers(HttpMethod.POST, "/api/v1/accounts/*/close").hasAuthority("SCOPE_accounts:write")
+				.anyRequest().authenticated()), SecurityConfiguration::requireCustomerId, exceptionResolver);
+	}
+
+	private static SecurityFilterChain statelessBearer(HttpSecurity http,
+			Converter<Jwt, AbstractAuthenticationToken> authentication, HandlerExceptionResolver exceptionResolver) {
 		AuthenticationEntryPoint refuse = (request, response, ex) -> exceptionResolver.resolveException(request,
 				response, null, ex);
 		AccessDeniedHandler deny = (request, response, ex) -> exceptionResolver.resolveException(request, response,
 				null, ex);
-		return http.authorizeHttpRequests(requests -> requests
-				// Closing cannot be undone, so a read-only sign-in may not do it (close-account.md Rule 2).
-				.requestMatchers(HttpMethod.POST, "/api/v1/accounts/*/close").hasAuthority("SCOPE_accounts:write")
-				.anyRequest().authenticated())
-			// The resource server answers an invalid token or a missing scope itself, so it needs both handlers as well.
-			.oauth2ResourceServer(resourceServer -> resourceServer
-				.jwt(jwt -> jwt.jwtAuthenticationConverter(SecurityConfiguration::requireCustomerId))
+		// The resource server answers an invalid token or a missing scope itself, so it needs both handlers as well.
+		return http.oauth2ResourceServer(resourceServer -> resourceServer
+				.jwt(jwt -> jwt.jwtAuthenticationConverter(authentication))
 				.authenticationEntryPoint(refuse)
 				.accessDeniedHandler(deny))
 			.exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(refuse).accessDeniedHandler(deny))

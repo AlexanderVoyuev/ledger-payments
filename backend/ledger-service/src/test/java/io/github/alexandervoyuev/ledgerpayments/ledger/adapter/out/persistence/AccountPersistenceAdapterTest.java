@@ -4,18 +4,23 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import io.github.alexandervoyuev.ledgerpayments.ledger.LedgerInvariants;
 import io.github.alexandervoyuev.ledgerpayments.ledger.TestcontainersConfiguration;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Account;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountStatus;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.BankAccountKind;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Currency;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Money;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,6 +36,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @DataJpaTest
 @Import({ TestcontainersConfiguration.class, AccountPersistenceAdapter.class })
+@ExtendWith(LedgerInvariants.class)
 class AccountPersistenceAdapterTest {
 
 	private static final UUID ANNA = UUID.fromString("6d2a9f31-4c8e-4b07-9e15-3a7c0d8b2f64");
@@ -67,6 +73,58 @@ class AccountPersistenceAdapterTest {
 			assertThat(account.id()).isEqualTo(opened.id());
 			assertThat(account.balance()).isEqualTo(new Money(0L, Currency.EUR));
 		});
+	}
+
+	/** A customer's read never finds the bank's own accounts, which have no owner (ADR 8): "account not found". */
+	@Test
+	void findsNoBankAccount() {
+		UUID settlement = jdbc.sql("SELECT id FROM account WHERE kind = 'SETTLEMENT' AND currency = 'EUR'")
+			.query(UUID.class)
+			.single();
+
+		assertThat(accounts.findById(settlement)).isEmpty();
+	}
+
+	/**
+	 * Callers find the bank's own accounts by kind and currency (book-journal-entry.md Q5): the migration creates 8 FEE
+	 * sub-accounts per currency. A customer's account is never among them, even in the same currency.
+	 */
+	@Test
+	void findsTheBanksAccountsOfAKindInACurrency() {
+		accounts.save(Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0, Instant.parse("2026-12-21T09:00:00Z")));
+		entityManager.flush();
+		entityManager.clear();
+
+		List<UUID> fees = accounts.findBankAccountIds(BankAccountKind.FEE, Currency.EUR);
+
+		assertThat(fees).hasSize(8).doesNotHaveDuplicates();
+		assertThat(fees).allSatisfy(id -> assertThat(jdbc.sql("SELECT kind, currency FROM account WHERE id = :id")
+			.param("id", id)
+			.query()
+			.singleRow()).containsExactlyInAnyOrderEntriesOf(Map.of("kind", "FEE", "currency", "EUR")));
+	}
+
+	/** A service reads what a bank account holds, for example a fee sub-account after a booking. */
+	@Test
+	void readsTheBalanceOfABankAccount() {
+		UUID fee = jdbc.sql("SELECT id FROM account WHERE kind = 'FEE' AND currency = 'EUR' LIMIT 1")
+			.query(UUID.class)
+			.single();
+		// Rolled back with the test, so no balance without postings stays behind.
+		jdbc.sql("UPDATE account SET balance_minor = 50 WHERE id = :id").param("id", fee).update();
+
+		assertThat(accounts.findBankAccountBalance(fee)).contains(new Money(50, Currency.EUR));
+	}
+
+	/** A customer's account is not the bank's: a service reading bank accounts never sees what a customer holds. */
+	@Test
+	void readsNoBalanceOfACustomersAccountAsABankAccount() {
+		Account opened = Account.open(UUID.randomUUID(), ANNA, Currency.EUR, 0, Instant.parse("2026-12-21T09:00:00Z"));
+		accounts.save(opened);
+		entityManager.flush();
+		entityManager.clear();
+
+		assertThat(accounts.findBankAccountBalance(opened.id())).isEmpty();
 	}
 
 	@Test

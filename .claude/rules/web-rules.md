@@ -36,6 +36,10 @@ paths:
 | 409 | state conflict |
 | 422 | business rejection |
 
+- 404 is for the resource in the path. An account named in a request body is data: within a booking, an unknown one is 422
+  `ACCOUNT_NOT_FOUND`, a business rejection like a closed account, because a caller could mistake a 404 for a wrong URL
+  (`book-journal-entry.md` Q18).
+
 - Errors are RFC 9457 `ProblemDetail` (`application/problem+json`) plus `code` and `traceId`. Codes: `VALIDATION_FAILED`, `UNAUTHENTICATED`,
   `MISSING_PERMISSION`, `ACCOUNT_NOT_FOUND`, `ACCOUNT_LIMIT_REACHED`, `ACCOUNT_CLOSED`, `ACCOUNT_NOT_EMPTY`, `CURRENCY_MISMATCH`, `INSUFFICIENT_FUNDS`,
   `IDEMPOTENCY_KEY_REUSED`, `TRANSFER_NOT_FOUND`, `TRANSFER_NOT_REVERSIBLE`.
@@ -45,9 +49,10 @@ paths:
 
 ## Security
 
-JWT resource server with scopes `accounts:read`, `accounts:write`, `transfers:read`, `transfers:write`, `ledger:admin`. A customer sees and
-moves only their own money. Reversals need `ledger:admin`. Services forward the user's JWT, with one exception: a booking is made with
-the calling service's own identity and a permission to book, because the recovery job retries it without a user (`book-journal-entry.md`
-Q11). The caller still checks that the customer owns the account they send from. Funding from SETTLEMENT needs `ledger:admin` (Q12).
+JWT resource server with scopes `accounts:read`, `accounts:write`, `transfers:read`, `transfers:write`, `ledger:book`, `ledger:admin`. A
+customer sees and moves only their own money. Reversals need `ledger:admin`. Services forward the user's JWT, with one exception: a booking
+is made with the calling service's own identity and the `ledger:book` scope, on `/internal/**` only, because the recovery job retries it
+without a user (`book-journal-entry.md` Q11). The caller still checks that the customer owns the account they send from. Funding from
+SETTLEMENT needs `ledger:admin` (Q12).
 
 Tests: `@WebMvcTest` for one controller. See `test-rules.md`.

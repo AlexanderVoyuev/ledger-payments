@@ -41,6 +41,8 @@ step, so that money moves all or nothing, is never booked twice, and the ledger 
 | no postings | refused; nothing booked |
 | Anna −50.00 EUR, John +50.00 EUR, Maria −10.00 USD, Peter +10.00 USD | refused: one currency per entry; nothing booked |
 | Anna −50.00 EUR, Anna −0.50 EUR, John +50.00 EUR, FEE +0.50 EUR | refused: one posting per account; nothing booked |
+| Anna −1,000,000,000.00 EUR, John +1,000,000,000.00 EUR | booked; the largest posting |
+| Anna −1,000,000,000.01 EUR, John +1,000,000,000.01 EUR | refused: a posting moves at most 1,000,000,000.00; nothing booked |
 
 - Decided (Q2, 2026-12-21): in the MVP every posting of an entry is in one currency, even if each currency balances on its own. A
   cross-currency move (Phase 2) brings its own rule.
@@ -48,6 +50,12 @@ step, so that money moves all or nothing, is never booked twice, and the ledger 
   after it, and the fee is still its own posting on its own account.
 - Decided (Q4, 2026-12-21): every refusal in this table is an invalid request, like a missing currency when opening an account, not a
   business rejection. Only a broken caller sends one, and nothing about it is stored.
+- Decided (Q14, 2026-12-21): a posting moves at most 1,000,000,000.00 in its currency, for every caller, a bank officer's funding
+  included. It is a technical cap, 1000 times the transfer limit (`send-transfer.md` Q12), that keeps every sum and balance far inside a
+  `long` of minor units: a balance would need more than 92 million of the largest postings to overflow. A larger posting is an invalid
+  request, like the other refusals in this table. The business limit lives in `transfers-service`, so it can change without touching the
+  ledger. Rejected: a cap of 1,000,000.50 (it ties the ledger to the fee and limits funding), and no cap (an overflow would be answered
+  as a server error).
 
 ## Rule 2: Must post only to an existing account, in that account's currency
 
@@ -59,6 +67,9 @@ step, so that money moves all or nothing, is never booked twice, and the ledger 
 
 - Counter-example: a closed account is an account that exists, but a booking that touches it is refused as "account closed"
   (`close-account.md` Rule 3), not as "account not found".
+- Decided (Q18, 2026-12-21): both refusals are business rejections, answered as 422 `CURRENCY_MISMATCH` and 422 `ACCOUNT_NOT_FOUND`, like
+  "account closed" (422 `ACCOUNT_CLOSED`, `close-account.md`). They depend on the stored accounts, not on the request alone. Rejected: 404
+  for an unknown account, which a caller could mistake for a wrong URL or a missing route.
 
 ## Rule 3: Must never take a customer account below zero
 
@@ -122,6 +133,13 @@ long as the entry exists.
 - Decided (Q10, 2026-12-21): a refused booking is not remembered, so a retry is checked again, as for opening and closing accounts
   (`open-account.md` Q6) and as the "account closed" retry in `close-account.md` Rule 3 assumes. `transfers-service` stores the refusal on
   the transfer anyway, and only retries a transfer whose outcome it does not know.
+- Decided (Q19, 2026-12-22): the same postings in another order are other postings, so T1 resent as John +50.00, Anna −50.50, FEE +0.50 is
+  refused like any other body: the id is already used for another booking. `web-rules.md` refuses the same key with a different body, and
+  `transfers-service` builds its postings in the same order on every retry. Rejected: any order is the same request, which answers more
+  retries as repeats but makes "the same body" mean something else here than in every other command.
+- Decided (Q20, 2026-12-22): the caller's id is its `Idempotency-Key` and follows the same limits as for accounts (`open-account.md` Rule
+  5) and transfers: a blank id (empty or only spaces), or one longer than 255 characters, is refused as an invalid request, and nothing is
+  booked; an id of 255 characters is booked.
 
 ## Rule 6: Must book only for a trusted caller
 
@@ -131,6 +149,7 @@ long as the entry exists.
 | anyone from outside the internal network | cannot reach booking; the gateway never routes internal commands |
 | a caller on the internal network with no identity, or an invalid one | refused as not signed in; nothing booked |
 | a caller with a valid identity but no permission to book | refused: "missing permission"; nothing booked |
+| a caller whose identity carries both the permission to book and the officer's permission | refused: "missing permission"; nothing booked |
 
 - Example: The one where the recovery job retries T1 hours after Anna signed out. It is booked, or gets E1 again, because booking does not
   depend on Anna's sign-in.
@@ -138,6 +157,9 @@ long as the entry exists.
   `transfers-service` keeps checking that Anna owns the account she sends from. This is an exception to "services forward the user's
   sign-in", because the recovery job has no user. Rejected: forwarding Anna's sign-in (it may have expired before the retry), and relying
   on the internal network alone (it stays a second line).
+- Decided (Q17, 2026-12-21): an identity is either a service that books or a bank officer, never both. A sign-in that carries both
+  permissions is a misconfigured identity and books nothing: "missing permission" (403 `MISSING_PERMISSION`). Rejected: letting the
+  officer's permission win, or the service's: either guesses who is asking.
 
 ## Rule 7: Must let a bank officer put the first money into a customer account from SETTLEMENT
 
@@ -145,7 +167,10 @@ long as the entry exists.
 |---|---|---|
 | bank officer | SETTLEMENT −100.00 EUR, Anna +100.00 EUR | booked; Anna 100.00 EUR, SETTLEMENT −100.00 EUR |
 | bank officer | Anna −100.00 EUR, SETTLEMENT +100.00 EUR (Anna holds 100.00 EUR) | booked; money taken back, Anna 0.00 EUR |
-| bank officer | Anna −100.00 EUR, John +100.00 EUR | refused: an officer books only between SETTLEMENT and a customer account; nothing booked |
+| bank officer | Anna −100.00 EUR, John +100.00 EUR | refused: "missing permission", an officer books only between SETTLEMENT and a customer account; nothing booked |
+| bank officer | SETTLEMENT +50.00 EUR, Anna −100.00 EUR, John +50.00 EUR | refused: "missing permission"; money would move between customers; nothing booked |
+| bank officer | SETTLEMENT −100.00 EUR, FEE +100.00 EUR | refused: "missing permission"; FEE is not a customer account; nothing booked |
+| bank officer | SETTLEMENT −200.00 EUR, Anna +100.00 EUR, John +100.00 EUR | refused: "missing permission"; one customer per entry; nothing booked |
 | a service or a customer without the officer's permission | SETTLEMENT −100.00 EUR, Anna +100.00 EUR | refused: "missing permission"; nothing booked |
 
 - Counter-example: The one where a bank officer funds Anna's closed account. It is refused as "account closed" (`close-account.md` Rule 3).
@@ -156,3 +181,15 @@ long as the entry exists.
   own story), and putting money in through the database.
 - Decided (Q13, 2026-12-21): a bank officer books only between SETTLEMENT and a customer account, so they can fund an account or take money
   back, but never move it between customers. Moving money between customers is a transfer, and a correction is a reversal.
+- Decided (Q15, 2026-12-21): an officer's entry that is not between SETTLEMENT and a customer account is refused as "missing permission"
+  (403 `MISSING_PERMISSION`), as a service's entry touching SETTLEMENT is: whether an entry is allowed depends on who books it. Rejected:
+  an invalid request (400 `VALIDATION_FAILED`), which is for an entry nobody may book (Rule 1).
+- Decided (Q16, 2026-12-21): "between SETTLEMENT and a customer account" means exactly two postings, one on SETTLEMENT and one on a
+  customer account. Funding two customers takes two entries. Rejected: any number of customer postings beside SETTLEMENT, which would let
+  an officer move money between customers inside one entry.
+- Decided (Q21, 2026-12-22): the kind of a booking says who may book it. A service books a transfer (`TRANSFER`), and only a bank officer
+  books the first money (`FIRST_MONEY`). A service asking for the first money, or an officer asking for a transfer, is refused as "missing
+  permission" (403 `MISSING_PERMISSION`, as in Q15), before anything is claimed, so nothing is booked or remembered. A booking is unique by
+  caller, id and kind (Q9), so a service that could choose any kind could book one transfer twice under two kinds; now it has one kind, and
+  one booking per transfer holds whatever kind it sends. Later kinds (reversal, payout legs) say who books them in their own stories.
+  Rejected: leaving the kind to the caller, which makes "one booking per transfer" depend on the caller sending the right kind.

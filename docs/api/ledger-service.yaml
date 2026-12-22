@@ -6,7 +6,7 @@ info:
     Describes only what the code implements.
 
     Not built yet:
-    - Scopes, except `accounts:write` for closing an account
+    - Scopes, except `accounts:write` for closing an account and `ledger:book` for booking
     - `traceId` in error bodies
 security:
   - customerToken: []
@@ -189,6 +189,220 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /internal/accounts:
+    get:
+      summary: Find the bank's own accounts of a kind in a currency
+      description: >-
+        Internal only: the gateway never routes `/internal/**`. Lists the ids of the bank's accounts, which no customer
+        owns, for example the 8 FEE sub-accounts in EUR. Never a customer's account. Not paged, unlike other lists: there
+        are at most 8 of a kind in a currency
+      security:
+        - serviceToken: []
+      parameters:
+        - name: kind
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [SETTLEMENT, FEE]
+        - name: currency
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [EUR, USD]
+      responses:
+        "200":
+          description: The ids of the bank's accounts of that kind in that currency
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id]
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+        "401":
+          description: No token, or an invalid one (`UNAUTHENTICATED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The token lacks the `ledger:book` scope (`MISSING_PERMISSION`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /internal/accounts/{id}:
+    get:
+      summary: Read one of the bank's own accounts
+      description: >-
+        Internal only: the gateway never routes `/internal/**`. What one of the bank's accounts holds, for example a FEE
+        sub-account after a booking. A customer's account is never read here
+      security:
+        - serviceToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The account's id, currency and ledger balance
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, currency, ledgerBalanceMinor]
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  currency:
+                    type: string
+                    enum: [EUR, USD]
+                  ledgerBalanceMinor:
+                    description: Sum of all postings, in minor units. SETTLEMENT may be below zero (ADR 8)
+                    type: integer
+                    format: int64
+        "401":
+          description: No token, or an invalid one (`UNAUTHENTICATED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The token lacks the `ledger:book` scope (`MISSING_PERMISSION`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: The bank has no account with this id; a customer's account looks the same (`ACCOUNT_NOT_FOUND`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /internal/bookings:
+    post:
+      summary: Book a journal entry
+      description: >-
+        Internal only: the gateway never routes `/internal/**`. Books the postings as one entry, in one transaction. The
+        caller sends every posting, the fee included, and they sum to zero
+      security:
+        - serviceToken: []
+        - officerToken: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: >-
+            The caller's own id for this booking, such as the transfer id; never blank, at most 255 characters (Q20). A
+            booking is made at most once per caller, id and kind, and the id stays with the entry for as long as it
+            exists (book-journal-entry.md Rule 5, Q9)
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, postings]
+              properties:
+                kind:
+                  description: What the booking is for; with the caller and its id, it makes the booking unique (Q9)
+                  type: string
+                  enum: [TRANSFER, FIRST_MONEY]
+                postings:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/Posting"
+      responses:
+        "201":
+          description: >-
+            The booked entry, with each account's balance after its posting. A repeat of a request (the same caller,
+            Idempotency-Key and kind, with the same postings) gets the entry its first request booked, as it was then, and
+            nothing is booked again (book-journal-entry.md Rule 5)
+          headers:
+            Idempotent-Replayed:
+              description: "`true` when this is the first response sent again to a retry; absent otherwise"
+              schema:
+                type: string
+                enum: ["true"]
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, bookedAt, postings]
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  bookedAt:
+                    description: When the entry was booked, in UTC (book-journal-entry.md Rule 4)
+                    type: string
+                    format: date-time
+                  postings:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/Posting"
+                        - type: object
+                          required: [balanceAfterMinor]
+                          properties:
+                            balanceAfterMinor:
+                              description: The account's ledger balance after this posting, in minor units
+                              type: integer
+                              format: int64
+        "400":
+          description: >-
+            The Idempotency-Key header is missing, blank or longer than 255 characters, or the request has no `kind`
+            (Rule 5, Q20), or no postings, or a null in place of a posting, or a posting without an account id or with a
+            missing or unsupported currency, or the entry breaks book-journal-entry.md Rule 1 (`VALIDATION_FAILED`):
+            fewer than two postings, a posting that moves no money or more than 1,000,000,000.00, two postings on one
+            account, more than one currency, or postings that do not sum to zero. Nothing is booked
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: No token, or an invalid one (`UNAUTHENTICATED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: >-
+            The token lacks both the `ledger:book` and the `ledger:admin` scope, or carries both (Q17); or a service's
+            entry books to or from SETTLEMENT, which only a bank officer may do; or an officer's entry is not exactly
+            one posting on SETTLEMENT and one on a customer account; or the `kind` is not the booker's own: a service
+            books `TRANSFER`, an officer `FIRST_MONEY` (Q21) (`MISSING_PERMISSION`). Nothing is booked
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: >-
+            A business rejection, book-journal-entry.md Rule 2 (Q18): a posting is in another currency than its account's
+            (`CURRENCY_MISMATCH`), to an account that does not exist (`ACCOUNT_NOT_FOUND`), or to a closed account
+            (`ACCOUNT_CLOSED`, close-account.md Rule 3); or, Rule 3, a debit would take a customer account below zero,
+            fee included (`INSUFFICIENT_FUNDS`); or, Rule 5, the caller already used this Idempotency-Key for a booking with
+            other postings, the same postings in another order included (`IDEMPOTENCY_KEY_REUSED`, Q19). Nothing is booked
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 components:
   securitySchemes:
     customerToken:
@@ -196,7 +410,35 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+    serviceToken:
+      description: >-
+        Signed token of the calling service itself, not of a customer: its `sub` names the service. Booking needs the
+        `ledger:book` scope (book-journal-entry.md Q11)
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    officerToken:
+      description: >-
+        Signed token of a bank officer, with the `ledger:admin` scope. An officer books only between SETTLEMENT and one
+        customer account, to put money in or take it back (book-journal-entry.md Rule 7)
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   schemas:
+    Posting:
+      type: object
+      required: [accountId, amountMinor, currency]
+      properties:
+        accountId:
+          type: string
+          format: uuid
+        amountMinor:
+          description: Negative debits the account, positive credits it; in minor units
+          type: integer
+          format: int64
+        currency:
+          type: string
+          enum: [EUR, USD]
     Account:
       type: object
       required: [id, currency, status, ledgerBalanceMinor, availableBalanceMinor, isDefault]
@@ -242,4 +484,4 @@ components:
           type: string
         code:
           type: string
-          enum: [VALIDATION_FAILED, UNAUTHENTICATED, MISSING_PERMISSION, ACCOUNT_NOT_FOUND, IDEMPOTENCY_KEY_REUSED, ACCOUNT_LIMIT_REACHED, ACCOUNT_NOT_EMPTY, ACCOUNT_CLOSED]
+          enum: [VALIDATION_FAILED, UNAUTHENTICATED, MISSING_PERMISSION, ACCOUNT_NOT_FOUND, IDEMPOTENCY_KEY_REUSED, ACCOUNT_LIMIT_REACHED, ACCOUNT_NOT_EMPTY, ACCOUNT_CLOSED, CURRENCY_MISMATCH, INSUFFICIENT_FUNDS]

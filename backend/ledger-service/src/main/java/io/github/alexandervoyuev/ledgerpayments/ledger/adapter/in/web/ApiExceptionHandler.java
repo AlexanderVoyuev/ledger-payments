@@ -4,7 +4,12 @@ import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountClose
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountLimitReachedException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountNotEmptyException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountNotFoundException;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.CurrencyMismatchException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.IdempotencyKeyReusedException;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.InsufficientFundsException;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.InvalidJournalEntryException;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.MissingPermissionException;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.UnknownAccountException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.UnsupportedCurrencyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -51,6 +56,12 @@ class ApiExceptionHandler {
 		return validationFailed(ex.getMessage());
 	}
 
+	/** An entry only a broken caller sends, such as postings that do not balance (book-journal-entry.md Q4). */
+	@ExceptionHandler
+	ProblemDetail invalidJournalEntry(InvalidJournalEntryException ex) {
+		return validationFailed(ex.getMessage());
+	}
+
 	@ExceptionHandler
 	ProblemDetail unauthenticated(AuthenticationException ex) {
 		return problem(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Sign in to use this API");
@@ -59,6 +70,12 @@ class ApiExceptionHandler {
 	@ExceptionHandler
 	ProblemDetail missingPermission(AccessDeniedException ex) {
 		return problem(HttpStatus.FORBIDDEN, "MISSING_PERMISSION", "This sign-in may not change accounts");
+	}
+
+	/** The caller may book, but not this entry, for example a service booking from SETTLEMENT. */
+	@ExceptionHandler
+	ProblemDetail missingPermissionToBook(MissingPermissionException ex) {
+		return problem(HttpStatus.FORBIDDEN, "MISSING_PERMISSION", ex.getMessage());
 	}
 
 	@ExceptionHandler
@@ -79,6 +96,27 @@ class ApiExceptionHandler {
 	@ExceptionHandler
 	ProblemDetail accountNotEmpty(AccountNotEmptyException ex) {
 		return problem(HttpStatus.UNPROCESSABLE_CONTENT, "ACCOUNT_NOT_EMPTY", ex.getMessage());
+	}
+
+	/** A posting in another currency than its account's (book-journal-entry.md Rule 2, Q18). */
+	@ExceptionHandler
+	ProblemDetail currencyMismatch(CurrencyMismatchException ex) {
+		return problem(HttpStatus.UNPROCESSABLE_CONTENT, "CURRENCY_MISMATCH", ex.getMessage());
+	}
+
+	/**
+	 * A posting to an account that does not exist (book-journal-entry.md Rule 2, Q18): 422, so a caller never takes it
+	 * for the 404 of a wrong URL.
+	 */
+	@ExceptionHandler
+	ProblemDetail unknownAccount(UnknownAccountException ex) {
+		return problem(HttpStatus.UNPROCESSABLE_CONTENT, "ACCOUNT_NOT_FOUND", ex.getMessage());
+	}
+
+	/** A debit that would take a customer account below zero (book-journal-entry.md Rule 3). */
+	@ExceptionHandler
+	ProblemDetail insufficientFunds(InsufficientFundsException ex) {
+		return problem(HttpStatus.UNPROCESSABLE_CONTENT, "INSUFFICIENT_FUNDS", ex.getMessage());
 	}
 
 	@ExceptionHandler

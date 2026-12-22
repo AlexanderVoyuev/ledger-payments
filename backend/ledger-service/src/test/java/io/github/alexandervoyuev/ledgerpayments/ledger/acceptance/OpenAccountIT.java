@@ -12,6 +12,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
+import io.github.alexandervoyuev.ledgerpayments.ledger.LedgerInvariants;
 import io.github.alexandervoyuev.ledgerpayments.ledger.TestClock;
 import io.github.alexandervoyuev.ledgerpayments.ledger.TestClock.MovableClock;
 
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -41,6 +43,7 @@ import tools.jackson.databind.json.JsonMapper;
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import({ TestcontainersConfiguration.class, TestTokens.class, TestClock.class })
+@ExtendWith(LedgerInvariants.class)
 class OpenAccountIT {
 
     private static final String IDEMPOTENCY_KEY = "Idempotency-Key";

@@ -53,6 +53,27 @@ public class TestTokens {
 		return sign(customerId, READ_AND_WRITE, Instant.now(), OTHER_KEYS.getPrivate());
 	}
 
+	/**
+	 * A service signed in as itself, with the permission to book: {@code sub} names the service, not a customer
+	 * ({@code book-journal-entry.md} Q11).
+	 */
+	public static String serviceTokenFor(String service) {
+		return sign(service, "ledger:book", Instant.now(), KEYS.getPrivate());
+	}
+
+	/** A bank officer, who may book between SETTLEMENT and a customer account ({@code book-journal-entry.md} Q12). */
+	public static String officerTokenFor(String officerId) {
+		return sign(officerId, "ledger:admin", Instant.now(), KEYS.getPrivate());
+	}
+
+	/**
+	 * A misconfigured identity that carries both the permission to book and the officer's permission
+	 * ({@code book-journal-entry.md} Q17).
+	 */
+	public static String serviceAndOfficerTokenFor(String subject) {
+		return sign(subject, "ledger:book ledger:admin", Instant.now(), KEYS.getPrivate());
+	}
+
 	/** Validly signed, but without the {@code sub} claim that names the customer. */
 	public static String tokenWithoutCustomerId() {
 		return sign(null, READ_AND_WRITE, Instant.now(), KEYS.getPrivate());
