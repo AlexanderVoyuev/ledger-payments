@@ -15,8 +15,9 @@ paths:
 - `transfers-service` uses jOOQ with Kotlin code generated from the Flyway schema, and no JPA (ADR 7). Locks and conflicts are explicit in
   the SQL: `INSERT … ON CONFLICT DO NOTHING` for keys, `FOR UPDATE SKIP LOCKED` for the recovery job and the outbox relay.
 - A JPA entity never writes a balance column.
-- A booking is one transaction, in this order: lock the accounts with `SELECT … FOR UPDATE` **in sorted account-id order**, check the balance,
-  write the entry, the postings (with `balance_after_minor`), the cached balances and the outbox row.
+- A booking is one transaction, in this order: claim the caller's request id with `INSERT INTO journal_entry … ON CONFLICT DO NOTHING`
+  (ADR 9), lock the accounts with `SELECT … FOR UPDATE` **in sorted account-id order**, check the balance, write the postings (with
+  `balance_after_minor`), the cached balances and the outbox row.
 - Sorted account-id order is PostgreSQL's order of the `uuid` type, which is the order of the id's text. Never sort ids with
   `UUID.compareTo`: it compares signed numbers, so two pieces of code could lock in different orders and deadlock.
 - A read before a lock must not leave a managed entity behind: an adapter detaches what it maps, so the locked read sees committed state.
@@ -32,7 +33,8 @@ paths:
 - Files live in the service's `src/main/resources/db/migration/`, named `V<yyyyMMddHHmm>__<what>.sql`. Never edit a migration that is on `main`.
 - The database is the last line of defence. Never remove or weaken: the deferred zero-sum trigger, `REVOKE UPDATE, DELETE` on `journal_entry`
   and `posting`, the overdraft `CHECK` on CUSTOMER and FEE accounts (SETTLEMENT, FX and SUSPENSE may go below zero, as
-  `book-journal-entry.md` Q6 decided; record the change in an ADR), the `CHECK` that a closed account holds no money, the `CHECK` that only a closed account has a
-  closing time, the unique source id on `journal_entry`.
+  `book-journal-entry.md` Q6 decided, ADR 8), the `CHECK` that a closed account holds no money, the `CHECK` that only a closed account has a
+  closing time, the foreign key that keeps a posting in its account's currency (`posting_in_account_currency`), the unique source id on
+  `journal_entry` (`journal_entry_one_per_request`).
 
 Tests: `@DataJpaTest` on PostgreSQL through Testcontainers, never H2. See `test-rules.md`.

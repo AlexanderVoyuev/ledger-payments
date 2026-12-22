@@ -16,6 +16,7 @@ public interface AccountRepository {
 	 */
 	void save(Account account);
 
+	/** A customer's account. The bank's own accounts (FEE, SETTLEMENT and the like) are never found here. */
 	Optional<Account> findById(UUID id);
 
 	/**

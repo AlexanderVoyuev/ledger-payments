@@ -63,7 +63,7 @@ at once and I know whether it went through.
 - Decided (Q4, 2026-12-21): a closed receiver is "account closed", an unknown one "account not found". Anna then knows to ask John for
   another account. Account ids are random, so this cannot be used to search for accounts, and it shows neither owner nor balance.
 
-## Rule 3: Must send an amount greater than zero
+## Rule 3: Must send an amount greater than zero, and debit at most 1,000,000.00 with the fee
 
 | Amount | Outcome |
 |---|---|
@@ -71,8 +71,17 @@ at once and I know whether it went through.
 | 0.01 EUR | sent; the smallest amount |
 | 0.00 EUR | refused; no transfer |
 | −50.00 EUR | refused; no transfer |
+| 999,999.50 EUR | sent; the largest amount: Anna is debited 1,000,000.00 EUR with the fee |
+| 999,999.51 EUR | refused: the debit with the fee is above 1,000,000.00 EUR; no transfer |
+| 999,999.51 USD from a USD account | refused; the same limit in USD; no transfer |
 | no amount, or no currency | refused; no transfer |
 | 50.00 USD from a EUR account | REJECTED: "currency mismatch"; nothing booked |
+
+- Decided (Q12, 2026-12-21): a transfer debits at most 1,000,000.00 in its currency, fee included, so the largest amount Anna can send
+  is 999,999.50. What leaves her account is what is limited. A larger transfer is an invalid request, like 0.00 EUR: refused, nothing
+  stored, and the key is not used up. `ledger-service` has its own, wider cap on every posting (`book-journal-entry.md` Q14). Limits per
+  day stay in Phase 3. Rejected: limiting the amount alone with the fee on top, and storing a REJECTED transfer (it would need a new
+  rejection reason and error code).
 
 ## Rule 4: Must charge a flat fee on top of the amount
 

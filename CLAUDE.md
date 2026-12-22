@@ -136,6 +136,8 @@ Example: A sends 50.00 EUR to B with a 0.50 EUR fee. One entry, three postings: 
 - A booking locks its accounts **in sorted account-id order**, checks the balance, and writes everything in one transaction.
 - The fee is flat (0.50 EUR), set by the server and booked as a third posting to one of N fee sub-accounts chosen by hash.
 - An account closes only at zero balance.
+- A transfer debits at most 1,000,000.00 in its currency, fee included (`send-transfer.md` Q12). `ledger-service` refuses any posting
+  above 1,000,000,000.00, so no sum or balance can overflow a `long` (`book-journal-entry.md` Q14).
 - The database is the last line of defence. Never remove or weaken its safeguards (`persistence-rules.md`).
 
 ### Transfers
@@ -198,15 +200,20 @@ Verify coverage, service boundaries, no AI smells. Update CLAUDE.md or the match
 `docs/specs/open-account.md` is agreed: rules 1 to 7 are implemented, except the rule 2 checks that wait for bookings, and its note from
 `close-account.md` on the permission check; its other note ("first open account") is implemented. `docs/specs/close-account.md` is agreed
 (2026-12-20); rules 1 (the 0.00 EUR row), 2, 4, 5, 6 and 7 are implemented; its rule 3 and the checks that need money wait for bookings.
-Opening and closing share one key store, `account_request`, with a `kind`. `docs/specs/book-journal-entry.md` is agreed (2026-12-21);
-none of its rules is implemented. It also carries the acceptance tests of `close-account.md` rule 3, the 0.01 EUR row and closing race of
-its rule 1, and the counter-example of `open-account.md` rule 2; the "no postings" check of that rule moves to the posting history story.
+Opening and closing share one key store, `account_request`, with a `kind`. `docs/specs/book-journal-entry.md` is agreed (2026-12-21); Rules
+1 to 7 are implemented (Rule 2 with its closed-account counter-example; Rule 3 refuses a FEE account below zero too, and its example, a
+reversal that debits FEE, waits for the reversal story; Rule 5 claims the caller's request id before it locks, ADR 9; Rule 6 refuses a
+sign-in with both scopes, Q17; Rule 7 with Q21's kind per booker). Q14 to Q18 were added the same day, Q19 to Q21 on 2026-12-22. It also
+carries the acceptance tests of `close-account.md` rule 3 (its booking to a closed account is tested in Rule 2), the 0.01 EUR row and
+closing race of its rule 1, and the counter-example of `open-account.md` rule 2; the "no postings" check of that rule moves to the posting
+history story.
 `docs/specs/send-transfer.md` is agreed (2026-12-21), for `transfers-service` in Kotlin (ADR 7); none of its rules is implemented, and it
-waits for booking. Nothing else is built yet. Update this section when a spec or rule changes state.
+waits for booking; Q12 (at most 1,000,000.00 per transfer, fee included) was added the same day. Nothing else is built yet. Update this
+section when a spec or rule changes state.
 
 Not in the build yet; add each with the first code that needs it: Kafka and the outbox, `events-contract`, Resilience4j,
-OpenTelemetry and Jaeger, `integrationTest`, jqwik, WireMock, Toxiproxy, contract tests. `ledger_app` still owns `ledger_db`; the `REVOKE` safeguard needs a separate
-owner role for migrations.
+OpenTelemetry and Jaeger, `integrationTest`, jqwik, WireMock, Toxiproxy, contract tests. `ledger_owner` owns `ledger_db` and runs its migrations;
+`ledger-service` connects as `ledger_app`, and so do the tests (`TestcontainersConfiguration`).
 
 Build order:
 

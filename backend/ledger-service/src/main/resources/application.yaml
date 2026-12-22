@@ -8,6 +8,10 @@ spring:
     url: jdbc:postgresql://localhost:5432/ledger_db
     username: ledger_app
     password: ledger_app
+  # Migrations run as the database's owner; the service itself connects as ledger_app (book-journal-entry.md Q8).
+  flyway:
+    user: ledger_owner
+    password: ledger_owner
   jpa:
     open-in-view: false
     hibernate:

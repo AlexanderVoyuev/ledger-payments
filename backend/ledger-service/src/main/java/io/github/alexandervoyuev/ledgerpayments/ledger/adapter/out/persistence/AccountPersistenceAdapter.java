@@ -5,14 +5,17 @@ import java.util.Optional;
 import java.util.UUID;
 
 import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.out.AccountRepository;
+import io.github.alexandervoyuev.ledgerpayments.ledger.application.port.out.BankAccountRepository;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Account;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.BankAccountKind;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Currency;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Money;
 import jakarta.persistence.EntityManager;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 @Repository
-class AccountPersistenceAdapter implements AccountRepository {
+class AccountPersistenceAdapter implements AccountRepository, BankAccountRepository {
 
 	private final AccountJpaRepository accounts;
 
@@ -37,7 +40,7 @@ class AccountPersistenceAdapter implements AccountRepository {
 	 */
 	@Override
 	public Optional<Account> findById(UUID id) {
-		return accounts.findById(id).map(entity -> {
+		return accounts.findByIdAndKind(id, AccountEntity.CUSTOMER).map(entity -> {
 			entityManager.detach(entity);
 			return entity.toDomain();
 		});
@@ -62,6 +65,19 @@ class AccountPersistenceAdapter implements AccountRepository {
 			.stream()
 			.map(AccountEntity::toDomain)
 			.toList();
+	}
+
+	@Override
+	public List<UUID> findBankAccountIds(BankAccountKind kind, Currency currency) {
+		return accounts.findIdsByKindAndCurrency(kind.name(), currency);
+	}
+
+	@Override
+	public Optional<Money> findBankAccountBalance(UUID id) {
+		return jdbc.sql("SELECT balance_minor, currency FROM account WHERE id = :id AND kind <> 'CUSTOMER'")
+			.param("id", id)
+			.query((row, rowNumber) -> new Money(row.getLong("balance_minor"), Currency.valueOf(row.getString("currency"))))
+			.optional();
 	}
 
 	private void waitForOthersInCurrency(UUID ownerId, Currency currency) {
