@@ -69,17 +69,18 @@ class PostingHistoryIT {
         // to John (Anna -50.50, John +50.00, FEE +0.50). Lines are "amount balance-after" in minor units, newest first.
         @ParameterizedTest(name = "{0}: {1}; balance {2}")
         @CsvSource(delimiter = '|', textBlock = """
-                # whose history                          | lines, newest first          | balance shown on the account
+                # whose history                          | lines, newest first          | balance shown on the account | booked to FEE
                 # a new account has no postings (moved here from open-account.md Rule 2)
-                Anna's new account, before the funding   | none                         | 0
-                Anna's, after both bookings              | -5050 4950, +10000 10000     | 4950
-                John's                                   | +5000 5000                   | 5000
+                Anna's new account, before the funding   | none                         | 0                            | 0
+                Anna's, after both bookings              | -5050 4950, +10000 10000     | 4950                         | 50
+                John's                                   | +5000 5000                   | 5000                         | 50
                 """)
-        void showsEveryPostingNewestFirstWithTheBalanceAfterIt(String whose, String lines, long balance) {
+        void showsEveryPostingNewestFirstWithTheBalanceAfterIt(String whose, String lines, long balance, long fee) {
             Map<String, Holder> holders = new LinkedHashMap<>();
             holders.put("Anna", openCustomerAccount("EUR"));
             holders.put("John", openCustomerAccount("EUR"));
             holders.put("FEE", new Holder(null, internalAccountId("FEE", "EUR")));
+            long feeBefore = internalBalance(holders.get("FEE"));
             if (!whose.equals("Anna's new account, before the funding")) {
                 fundFromSettlement(holders.get("Anna"), 10000);
                 assertThat(book(UUID.randomUUID().toString(), "Anna -5050, John +5000, FEE +50", holders)).hasStatus(201);
@@ -91,6 +92,7 @@ class PostingHistoryIT {
             assertThat(history).hasStatus(200);
             assertThat(lines(history)).containsExactlyElementsOf(expectedLines(lines));
             assertThat(balance(read)).isEqualTo(balance);
+            assertThat(internalBalance(holders.get("FEE")) - feeBefore).isEqualTo(fee);
         }
 
         @Test
@@ -99,6 +101,7 @@ class PostingHistoryIT {
         void showsTheNewLineStraightAfterTheBooking() {
             Map<String, Holder> holders = annaJohnAndFee();
             fundFromSettlement(holders.get("Anna"), 10000);
+            long feeBefore = internalBalance(holders.get("FEE"));
             assertThat(book(UUID.randomUUID().toString(), "Anna -5050, John +5000, FEE +50", holders)).hasStatus(201);
 
             MvcTestResult history = history(holders.get("Anna"));
@@ -106,6 +109,8 @@ class PostingHistoryIT {
             assertThat(history).hasStatus(200);
             assertThat(lines(history).getFirst()).isEqualTo(new Line(-5050L, 4950L));
             assertThat(balance(holders.get("Anna"))).isEqualTo(4950L);
+            assertThat(lines(history(holders.get("John")))).containsExactly(new Line(5000L, 5000L));
+            assertThat(internalBalance(holders.get("FEE")) - feeBefore).isEqualTo(50L);
         }
 
         @Test
@@ -114,6 +119,7 @@ class PostingHistoryIT {
         void showsABalanceOfZeroAfterAnnaSendsEverything() {
             Map<String, Holder> holders = annaJohnAndFee();
             fundFromSettlement(holders.get("Anna"), 5050);
+            long feeBefore = internalBalance(holders.get("FEE"));
             assertThat(book(UUID.randomUUID().toString(), "Anna -5050, John +5000, FEE +50", holders)).hasStatus(201);
 
             MvcTestResult history = history(holders.get("Anna"));
@@ -121,6 +127,7 @@ class PostingHistoryIT {
             assertThat(history).hasStatus(200);
             assertThat(lines(history)).containsExactly(new Line(-5050L, 0L), new Line(5050L, 5050L));
             assertThat(lines(history(holders.get("John")))).containsExactly(new Line(5000L, 5000L));
+            assertThat(internalBalance(holders.get("FEE")) - feeBefore).isEqualTo(50L);
         }
 
         // Through the API the test cannot make T1 claim its id first and lock Anna's account second; it sends both at the
@@ -174,6 +181,7 @@ class PostingHistoryIT {
         void leavesNoLineForARefusedBooking() {
             Map<String, Holder> holders = annaJohnAndFee();
             fundFromSettlement(holders.get("Anna"), 10000);
+            long feeBefore = internalBalance(holders.get("FEE"));
             assertThat(book(UUID.randomUUID().toString(), "Anna -5050, John +5000, FEE +50", holders)).hasStatus(201);
             List<Line> before = lines(history(holders.get("Anna")));
             assertThat(before).containsExactly(new Line(-5050L, 4950L), new Line(10000L, 10000L));
@@ -187,6 +195,8 @@ class PostingHistoryIT {
             assertThat(lines(history(holders.get("John")))).containsExactly(new Line(5000L, 5000L));
             assertThat(balance(holders.get("Anna"))).isEqualTo(4950L);
             assertThat(balance(holders.get("John"))).isEqualTo(5000L);
+            // Only the first transfer booked its fee.
+            assertThat(internalBalance(holders.get("FEE")) - feeBefore).isEqualTo(50L);
         }
 
         @Test
@@ -195,6 +205,7 @@ class PostingHistoryIT {
         void showsOneLineForABookingAndItsRetry() {
             Map<String, Holder> holders = annaJohnAndFee();
             fundFromSettlement(holders.get("Anna"), 10100);
+            long feeBefore = internalBalance(holders.get("FEE"));
             String t1 = UUID.randomUUID().toString();
             assertThat(book(t1, "Anna -5050, John +5000, FEE +50", holders)).hasStatus(201);
 
@@ -204,6 +215,7 @@ class PostingHistoryIT {
             assertThat(lines(history(holders.get("Anna")))).containsExactly(new Line(-5050L, 5050L),
                     new Line(10100L, 10100L));
             assertThat(lines(history(holders.get("John")))).containsExactly(new Line(5000L, 5000L));
+            assertThat(internalBalance(holders.get("FEE")) - feeBefore).isEqualTo(50L);
         }
 
         // The ledger never learns that transfers-service lost its answer: the booking happened, and the answer is dropped.
@@ -214,12 +226,15 @@ class PostingHistoryIT {
         void showsTheLineOfABookingWhoseAnswerWasLost() {
             Map<String, Holder> holders = annaJohnAndFee();
             fundFromSettlement(holders.get("Anna"), 10000);
+            long feeBefore = internalBalance(holders.get("FEE"));
             book(UUID.randomUUID().toString(), "Anna -5050, John +5000, FEE +50", holders);
 
             MvcTestResult history = history(holders.get("Anna"));
 
             assertThat(history).hasStatus(200);
             assertThat(lines(history)).containsExactly(new Line(-5050L, 4950L), new Line(10000L, 10000L));
+            assertThat(lines(history(holders.get("John")))).containsExactly(new Line(5000L, 5000L));
+            assertThat(internalBalance(holders.get("FEE")) - feeBefore).isEqualTo(50L);
         }
 
         @Test
@@ -228,6 +243,7 @@ class PostingHistoryIT {
         void showsTheWholeHistoryOfAClosedAccount() {
             Map<String, Holder> holders = annaJohnAndFee();
             fundFromSettlement(holders.get("Anna"), 5050);
+            long feeBefore = internalBalance(holders.get("FEE"));
             assertThat(book(UUID.randomUUID().toString(), "Anna -5050, John +5000, FEE +50", holders)).hasStatus(201);
             close(holders.get("Anna"));
 
@@ -235,6 +251,8 @@ class PostingHistoryIT {
 
             assertThat(history).hasStatus(200);
             assertThat(lines(history)).containsExactly(new Line(-5050L, 0L), new Line(5050L, 5050L));
+            assertThat(lines(history(holders.get("John")))).containsExactly(new Line(5000L, 5000L));
+            assertThat(internalBalance(holders.get("FEE")) - feeBefore).isEqualTo(50L);
         }
 
     }
@@ -382,12 +400,14 @@ class PostingHistoryIT {
         @DisplayName("Counter-example: The one where Anna asks for the history of a FEE or SETTLEMENT account. It has no owner, "
                 + "so it is \"account not found\", as for any account she does not own.")
         void reportsAnInternalAccountAsNotFound() {
-            Holder anna = openCustomerAccount("EUR");
-            // Every test books to the internal accounts, so they have postings that a customer must not see.
+            Map<String, Holder> holders = annaJohnAndFee();
+            Holder anna = holders.get("Anna");
+            // Both internal accounts have postings that a customer must not see: SETTLEMENT funds Anna, and FEE gets her fee.
             fundFromSettlement(anna, 10000);
+            assertThat(book(UUID.randomUUID().toString(), "Anna -5050, John +5000, FEE +50", holders)).hasStatus(201);
 
-            for (String kind : List.of("FEE", "SETTLEMENT")) {
-                MvcTestResult response = historyAs(TestTokens.tokenFor(anna.customerId()), internalAccountId(kind, "EUR"));
+            for (String accountId : List.of(holders.get("FEE").accountId(), internalAccountId("SETTLEMENT", "EUR"))) {
+                MvcTestResult response = historyAs(TestTokens.tokenFor(anna.customerId()), accountId);
 
                 assertProblem(response, 404, "ACCOUNT_NOT_FOUND");
             }
@@ -664,6 +684,15 @@ class PostingHistoryIT {
     private long balance(Holder holder) {
         MvcTestResult response = mvc.get().uri("/api/v1/accounts/{id}", holder.accountId())
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestTokens.tokenFor(holder.customerId()))
+                .exchange();
+        assertThat(response).hasStatus(200);
+        return body(response).required("ledgerBalanceMinor").longValue();
+    }
+
+    /** An internal account's balance. Tests share these accounts, so compare it with the balance before the booking. */
+    private long internalBalance(Holder holder) {
+        MvcTestResult response = mvc.get().uri("/internal/accounts/{id}", holder.accountId())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestTokens.serviceTokenFor(TRANSFERS_SERVICE))
                 .exchange();
         assertThat(response).hasStatus(200);
         return body(response).required("ledgerBalanceMinor").longValue();

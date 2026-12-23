@@ -32,6 +32,12 @@ import org.springframework.stereotype.Repository;
 @Repository
 class JournalPersistenceAdapter implements JournalRepository, PostingHistoryRepository {
 
+	/** What {@link #postingLine} reads: a posting {@code p} joined to its entry {@code e}. */
+	private static final String POSTING_LINE_COLUMNS = """
+			SELECT e.id, e.booked_at, e.source, e.source_id, e.kind,
+			       p.account_id, p.amount_minor, p.currency, p.balance_after_minor
+			""";
+
 	private final JdbcClient jdbc;
 
 	JournalPersistenceAdapter(JdbcClient jdbc) {
@@ -128,12 +134,6 @@ class JournalPersistenceAdapter implements JournalRepository, PostingHistoryRepo
 		return new BookedPosting(new Posting(row.getObject("account_id", UUID.class),
 				new Money(row.getLong("amount_minor"), currency)), new Money(row.getLong("balance_after_minor"), currency));
 	}
-
-	/** What {@link #postingLine} reads: a posting {@code p} joined to its entry {@code e}. */
-	private static final String POSTING_LINE_COLUMNS = """
-			SELECT e.id, e.booked_at, e.source, e.source_id, e.kind,
-			       p.account_id, p.amount_minor, p.currency, p.balance_after_minor
-			""";
 
 	/** One posting row joined to its entry: the entry's id, time and source, with the posting. */
 	private static PostingLine postingLine(ResultSet row) throws SQLException {
