@@ -371,6 +371,26 @@ class JournalPersistenceAdapterTest {
 	}
 
 	/**
+	 * The database's own safeguard for the order of an account's postings (ADR 10): their numbers are always generated,
+	 * never set by the service, unique, and handed out one at a time. With a larger cache each session would hold back a
+	 * block of numbers, and a later posting could take a smaller one.
+	 */
+	@Test
+	void numbersPostingsItselfOneAtATime() {
+		assertThat(jdbc.sql("""
+				SELECT is_identity, identity_generation FROM information_schema.columns
+				WHERE table_name = 'posting' AND column_name = 'seq'
+				""").query().singleRow()).isEqualTo(Map.of("is_identity", "YES", "identity_generation", "ALWAYS"));
+		assertThat(jdbc.sql("""
+				SELECT pg_get_constraintdef(oid) FROM pg_constraint
+				WHERE conrelid = 'posting'::regclass AND conname = 'posting_seq_unique'
+				""").query(String.class).single()).isEqualTo("UNIQUE (seq)");
+		assertThat(jdbc.sql("""
+				SELECT seqcache FROM pg_sequence WHERE seqrelid = pg_get_serial_sequence('posting', 'seq')::regclass
+				""").query(Long.class).single()).isEqualTo(1L);
+	}
+
+	/**
 	 * Every booking locks its accounts in PostgreSQL's order of their ids, whatever order its postings name them in, so
 	 * two bookings never wait for each other in a circle. Another transaction holds the smaller id: the booking must wait
 	 * there before it has locked the larger one.
