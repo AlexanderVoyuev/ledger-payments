@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.BookedEntry;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.BookingSource;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.EntryNotFoundException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.LockedAccount;
 
 public interface JournalRepository {
@@ -23,7 +24,10 @@ public interface JournalRepository {
 	 */
 	boolean claim(UUID entryId, BookingSource source, Instant bookedAt);
 
-	/** The entry booked for {@code source}, whose claim another request already made. */
+	/**
+	 * The entry booked for {@code source}.
+	 * @throws EntryNotFoundException if none was
+	 */
 	BookedEntry findBooked(BookingSource source);
 
 	/** Stores the entry and its postings, each with the balance after it, and those balances as the accounts' own. */

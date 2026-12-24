@@ -20,6 +20,7 @@ import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.BookedPostin
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.BookingKind;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.BookingSource;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.Currency;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.EntryNotFoundException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.HistoryCursor;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.InvalidCursorException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.LockedAccount;
@@ -92,6 +93,9 @@ class JournalPersistenceAdapter implements JournalRepository, PostingHistoryRepo
 			.param("kind", source.kind().name())
 			.query((row, n) -> postingLine(row))
 			.list();
+		if (rows.isEmpty()) {
+			throw new EntryNotFoundException(source);
+		}
 		PostingLine first = rows.getFirst();
 		return new BookedEntry(first.entryId(), first.bookedAt(), rows.stream().map(PostingLine::posting).toList());
 	}

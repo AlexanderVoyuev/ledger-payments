@@ -6,8 +6,8 @@ info:
     Describes only what the code implements.
 
     Not built yet:
-    - Scopes, except `accounts:write` for closing an account, `accounts:read` for the posting history and `ledger:book` for
-      booking
+    - Scopes, except `accounts:write` for closing an account, `accounts:read` for the posting history, `ledger:book` for
+      booking, reversing and reading the bank's own accounts, and `ledger:admin` for a bank officer's booking
     - `traceId` in error bodies
 security:
   - customerToken: []
@@ -290,6 +290,12 @@ paths:
                         id:
                           type: string
                           format: uuid
+        "400":
+          description: The `kind` or the `currency` is not one of the values listed (`VALIDATION_FAILED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         "401":
           description: No token, or an invalid one (`UNAUTHENTICATED`)
           content:
@@ -336,6 +342,12 @@ paths:
                     description: Sum of all postings, in minor units. SETTLEMENT may be below zero (ADR 8)
                     type: integer
                     format: int64
+        "400":
+          description: The id is not a UUID (`VALIDATION_FAILED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         "401":
           description: No token, or an invalid one (`UNAUTHENTICATED`)
           content:
@@ -404,34 +416,13 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [id, bookedAt, postings]
-                properties:
-                  id:
-                    type: string
-                    format: uuid
-                  bookedAt:
-                    description: When the entry was booked, in UTC (book-journal-entry.md Rule 4)
-                    type: string
-                    format: date-time
-                  postings:
-                    type: array
-                    items:
-                      allOf:
-                        - $ref: "#/components/schemas/Posting"
-                        - type: object
-                          required: [balanceAfterMinor]
-                          properties:
-                            balanceAfterMinor:
-                              description: The account's ledger balance after this posting, in minor units
-                              type: integer
-                              format: int64
+                $ref: "#/components/schemas/BookedEntry"
         "400":
           description: >-
-            The Idempotency-Key header is missing, blank or longer than 255 characters, or the request has no `kind`
-            (Rule 5, Q20), or no postings, or a null in place of a posting, or a posting without an account id or with a
-            missing or unsupported currency, or the entry breaks book-journal-entry.md Rule 1 (`VALIDATION_FAILED`):
-            fewer than two postings, a posting that moves no money or more than 1,000,000,000.00, two postings on one
+            The Idempotency-Key header is missing, blank or longer than 255 characters (Rule 5, Q20), or the body is not
+            valid JSON, or the request has no `kind` or one not listed here, such as `REVERSAL`, or no postings, or a null
+            in place of a posting, or a posting without an account id or with a missing or unsupported currency, or the
+            entry breaks book-journal-entry.md Rule 1 (`VALIDATION_FAILED`): fewer than two postings, a posting that moves no money or more than 1,000,000,000.00, two postings on one
             account, more than one currency, or postings that do not sum to zero. Nothing is booked
           content:
             application/problem+json:
@@ -464,6 +455,71 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /internal/reversals:
+    post:
+      summary: Reverse a transfer
+      description: >-
+        Internal only: the gateway never routes `/internal/**`. Books the exact mirror of the entry the calling service
+        booked for this transfer, the fee included, as a new entry in one transaction. The original never changes. There is
+        no request body: the caller only names the transfer (reverse-journal-entry.md Rule 1, Q1)
+      security:
+        - serviceToken: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: >-
+            The transfer's id, exactly as the caller booked it; never blank, at most 255 characters. The reversal is booked
+            under the same id (book-journal-entry.md Q9)
+          schema:
+            type: string
+      responses:
+        "201":
+          description: >-
+            The reversal as it was booked, with each account's balance after its posting. A repeat gets the first reversal
+            again, and nothing is booked again
+          headers:
+            Idempotent-Replayed:
+              description: "`true` when this is the first response sent again to a retry; absent otherwise"
+              schema:
+                type: string
+                enum: ["true"]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BookedEntry"
+        "400":
+          description: >-
+            The Idempotency-Key header is missing, blank or longer than 255 characters (`VALIDATION_FAILED`). Nothing is
+            booked
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: No token, or an invalid one (`UNAUTHENTICATED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: >-
+            The token lacks the `ledger:book` scope, or carries the `ledger:admin` scope as well
+            (reverse-journal-entry.md Rule 7) (`MISSING_PERMISSION`). Nothing is booked
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: >-
+            A business rejection: the calling service booked no transfer with this id, so there is nothing to reverse
+            (`ENTRY_NOT_FOUND`, reverse-journal-entry.md Rule 6, Q9); or, as for any booking, the reversal would take a
+            customer account below zero (`INSUFFICIENT_FUNDS`), or touches a closed account (`ACCOUNT_CLOSED`). Nothing
+            is booked
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 components:
   securitySchemes:
     customerToken:
@@ -473,8 +529,9 @@ components:
       bearerFormat: JWT
     serviceToken:
       description: >-
-        Signed token of the calling service itself, not of a customer: its `sub` names the service. Booking needs the
-        `ledger:book` scope (book-journal-entry.md Q11)
+        Signed token of the calling service itself, not of a customer: its `sub` names the service. Booking,
+        reversing and reading the bank's own accounts need the `ledger:book` scope (book-journal-entry.md Q11,
+        reverse-journal-entry.md Q10)
       type: http
       scheme: bearer
       bearerFormat: JWT
@@ -527,10 +584,11 @@ components:
               kind:
                 description: What booked the posting
                 type: string
-                enum: [TRANSFER, FIRST_MONEY]
+                enum: [TRANSFER, FIRST_MONEY, REVERSAL]
               transferId:
                 description: >-
-                  The transfer's id exactly as the booking service sent it; text, not necessarily a UUID. Left out of a
+                  The transfer's id exactly as the booking service sent it; text, not necessarily a UUID. The reversal's
+                  line shows the id of the transfer it reverses. Left out of a
                   FIRST_MONEY line
                 type: string
               amountMinor:
@@ -574,6 +632,29 @@ components:
             Whether this is the customer's default account in its currency, where money sent to them by name or email
             arrives. Their first account in a currency becomes the default there.
           type: boolean
+    BookedEntry:
+      type: object
+      required: [id, bookedAt, postings]
+      properties:
+        id:
+          type: string
+          format: uuid
+        bookedAt:
+          description: When the entry was booked, in UTC (book-journal-entry.md Rule 4)
+          type: string
+          format: date-time
+        postings:
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/Posting"
+              - type: object
+                required: [balanceAfterMinor]
+                properties:
+                  balanceAfterMinor:
+                    description: The account's ledger balance after this posting, in minor units
+                    type: integer
+                    format: int64
     Problem:
       description: RFC 9457 problem details
       type: object
@@ -589,4 +670,4 @@ components:
           type: string
         code:
           type: string
-          enum: [VALIDATION_FAILED, UNAUTHENTICATED, MISSING_PERMISSION, ACCOUNT_NOT_FOUND, IDEMPOTENCY_KEY_REUSED, ACCOUNT_LIMIT_REACHED, ACCOUNT_NOT_EMPTY, ACCOUNT_CLOSED, CURRENCY_MISMATCH, INSUFFICIENT_FUNDS]
+          enum: [VALIDATION_FAILED, UNAUTHENTICATED, MISSING_PERMISSION, ACCOUNT_NOT_FOUND, IDEMPOTENCY_KEY_REUSED, ACCOUNT_LIMIT_REACHED, ACCOUNT_NOT_EMPTY, ACCOUNT_CLOSED, CURRENCY_MISMATCH, INSUFFICIENT_FUNDS, ENTRY_NOT_FOUND]

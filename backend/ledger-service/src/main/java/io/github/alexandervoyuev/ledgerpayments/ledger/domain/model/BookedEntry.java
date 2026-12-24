@@ -18,4 +18,12 @@ public record BookedEntry(UUID id, Instant bookedAt, List<BookedPosting> posting
 		return this;
 	}
 
+	/**
+	 * The entry that reverses this one: every posting on the same account with the opposite amount, the fee included
+	 * (reverse-journal-entry.md Rule 1, Q2).
+	 */
+	public JournalEntry mirror() {
+		return new JournalEntry(postings.stream().map(booked -> booked.posting().opposite()).toList());
+	}
+
 }

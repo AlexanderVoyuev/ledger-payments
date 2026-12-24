@@ -27,7 +27,8 @@ step, so that money moves all or nothing, is never booked twice, and the ledger 
 - Decided (Q1, 2026-12-21): a caller books by sending a list of postings that already balance, fee included. `ledger-service` checks and
   books them, and knows nothing about fees, so the fee is calculated by `transfers-service`; the transfer spec confirms this and adds the
   fee to the transfer. Payouts, reversals and the first money in Rule 7 use the same command. Rejected: a transfer-shaped command ("move
-  50.00 EUR from Anna to John"), because every new kind of booking would need a new command.
+  50.00 EUR from Anna to John"), because every new kind of booking would need a new command. Changed for reversals (2026-12-23,
+  `reverse-journal-entry.md` Q1): the caller names the transfer, and `ledger-service` builds the mirrored postings itself.
 
 ## Rule 1: Must book only an entry whose postings balance
 
@@ -83,7 +84,8 @@ step, so that money moves all or nothing, is never booked twice, and the ledger 
   Maria +50.00. One is booked and the other is refused as "insufficient funds". Anna ends at 40.00 or 50.00 EUR, never below zero.
 - The fee is on top of the amount: Anna needs 50.50 EUR to send 50.00 EUR. The check is on what she is debited, fee included.
 - CUSTOMER and FEE accounts never go below zero; SETTLEMENT, FX and SUSPENSE may (CLAUDE.md). In the MVP only a reversal debits a FEE
-  account, so that case waits for the reversal story.
+  account, so that case waits for the reversal story (`reverse-journal-entry.md` Rule 1: an exact mirror debits FEE but can never take it
+  below zero).
 - Why SETTLEMENT goes below zero: all balances together always sum to zero. SETTLEMENT is the bank's link to the outside world, so
   SETTLEMENT −100.00 EUR records the 100.00 EUR that came in from outside and backs what the bank owes Anna. It is not an overdraft.
 - Decided (Q5, 2026-12-21): accounts get a kind (CUSTOMER, FEE, SETTLEMENT, FX, SUSPENSE). A migration creates one SETTLEMENT account and

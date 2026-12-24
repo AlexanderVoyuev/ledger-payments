@@ -17,6 +17,11 @@ public record Posting(UUID accountId, Money amount) {
 		return new Money(Math.addExact(balanceBefore.amountMinor(), amount.amountMinor()), amount.currency());
 	}
 
+	/** Moves the same amount on the same account the other way. */
+	Posting opposite() {
+		return new Posting(accountId, new Money(Math.negateExact(amount.amountMinor()), amount.currency()));
+	}
+
 	/** Compares both ends, not {@code Math.abs}, whose answer for the smallest {@code long} is still negative. */
 	public boolean movesAtMostTheCap() {
 		return -LARGEST_MINOR <= amount.amountMinor() && amount.amountMinor() <= LARGEST_MINOR;

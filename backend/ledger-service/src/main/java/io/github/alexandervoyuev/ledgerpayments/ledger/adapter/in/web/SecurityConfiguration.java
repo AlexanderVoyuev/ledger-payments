@@ -1,5 +1,9 @@
 package io.github.alexandervoyuev.ledgerpayments.ledger.adapter.in.web;
 
+import static org.springframework.security.authorization.AuthorityAuthorizationManager.hasAuthority;
+import static org.springframework.security.authorization.AuthorizationManagers.allOf;
+import static org.springframework.security.authorization.AuthorizationManagers.not;
+
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -26,7 +30,7 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
 /**
  * Two kinds of caller. On {@code /internal/**} another service signs in as itself, not as a customer, and needs the
  * {@code ledger:book} scope (book-journal-entry.md Q11); a bank officer with {@code ledger:admin} may book as well
- * (Q12). Everywhere else a request needs a customer token that names the
+ * (Q12), but not reverse (reverse-journal-entry.md Rule 7). Everywhere else a request needs a customer token that names the
  * customer by a UUID in its {@code sub} claim. Closing an account also needs the {@code accounts:write} scope, and
  * reading its posting history the {@code accounts:read} scope (posting-history.md Rule 3). A
  * refusal, whether the token is missing or invalid or lacks the scope, goes through {@link ApiExceptionHandler}, so it
@@ -48,6 +52,9 @@ class SecurityConfiguration {
 				// Q12), but no identity is both (Rule 6, Q17).
 				.requestMatchers(HttpMethod.POST, "/internal/bookings")
 				.access((caller, request) -> new AuthorizationDecision(isEitherServiceOrOfficer(caller.get())))
+				// Only a service reverses, never an officer, not even one who may also book (reverse-journal-entry.md Rule 7).
+				.requestMatchers(HttpMethod.POST, "/internal/reversals")
+				.access(allOf(hasAuthority("SCOPE_ledger:book"), not(hasAuthority("SCOPE_ledger:admin"))))
 				.anyRequest().hasAuthority("SCOPE_ledger:book")), AUTHENTICATION::convert, exceptionResolver);
 	}
 
