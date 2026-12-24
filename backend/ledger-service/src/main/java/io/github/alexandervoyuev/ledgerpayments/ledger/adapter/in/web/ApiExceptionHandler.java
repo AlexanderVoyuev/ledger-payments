@@ -5,6 +5,7 @@ import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountLimit
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountNotEmptyException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountNotFoundException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.CurrencyMismatchException;
+import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.EntryNotFoundException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.IdempotencyKeyReusedException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.InsufficientFundsException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.InvalidCursorException;
@@ -128,6 +129,15 @@ class ApiExceptionHandler {
 	@ExceptionHandler
 	ProblemDetail accountClosed(AccountClosedException ex) {
 		return problem(HttpStatus.UNPROCESSABLE_CONTENT, "ACCOUNT_CLOSED", ex.getMessage());
+	}
+
+	/**
+	 * Nothing to reverse (reverse-journal-entry.md Rule 6, Q9): 422, so a caller never takes it for the 404 of a wrong
+	 * URL.
+	 */
+	@ExceptionHandler
+	ProblemDetail entryNotFound(EntryNotFoundException ex) {
+		return problem(HttpStatus.UNPROCESSABLE_CONTENT, "ENTRY_NOT_FOUND", ex.getMessage());
 	}
 
 	private static ProblemDetail validationFailed(String detail) {

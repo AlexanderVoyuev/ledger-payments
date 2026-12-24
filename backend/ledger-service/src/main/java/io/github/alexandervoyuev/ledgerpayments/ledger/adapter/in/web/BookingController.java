@@ -7,7 +7,6 @@ import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.BookingSourc
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -25,27 +24,19 @@ class BookingController {
 	/** The caller's own id for the booking, such as the transfer id (book-journal-entry.md Rule 5, Q20). */
 	private static final String IDEMPOTENCY_KEY = "Idempotency-Key";
 
-	private static final String IDEMPOTENT_REPLAYED = "Idempotent-Replayed";
-
 	private final BookJournalEntryUseCase booking;
 
 	BookingController(BookJournalEntryUseCase booking) {
 		this.booking = booking;
 	}
 
-	/** A repeat gets the first answer again, marked as one (book-journal-entry.md Rule 5, web-rules.md). */
 	@PostMapping("/internal/bookings")
 	ResponseEntity<BookingResponse> book(Authentication caller,
 			@RequestHeader(IDEMPOTENCY_KEY) @NotBlank @Size(max = 255) String callerId,
 			@Valid @RequestBody BookingRequest request) {
 		BookingResult result = booking.book(request.toEntry(),
-				new BookingSource(caller.getName(), callerId, request.kind()), booker(caller));
-		ResponseEntity.BodyBuilder created = ResponseEntity.status(HttpStatus.CREATED);
-		ResponseEntity.BodyBuilder answer = switch (result) {
-			case BookingResult.Booked _ -> created;
-			case BookingResult.Replayed _ -> created.header(IDEMPOTENT_REPLAYED, "true");
-		};
-		return answer.body(BookingResponse.from(result.entry()));
+				new BookingSource(caller.getName(), callerId, request.bookingKind()), booker(caller));
+		return BookingResponse.answer(result);
 	}
 
 	/**

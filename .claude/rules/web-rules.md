@@ -42,7 +42,7 @@ paths:
 
 - Errors are RFC 9457 `ProblemDetail` (`application/problem+json`) plus `code` and `traceId`. Codes: `VALIDATION_FAILED`, `UNAUTHENTICATED`,
   `MISSING_PERMISSION`, `ACCOUNT_NOT_FOUND`, `ACCOUNT_LIMIT_REACHED`, `ACCOUNT_CLOSED`, `ACCOUNT_NOT_EMPTY`, `CURRENCY_MISMATCH`, `INSUFFICIENT_FUNDS`,
-  `IDEMPOTENCY_KEY_REUSED`, `TRANSFER_NOT_FOUND`, `TRANSFER_NOT_REVERSIBLE`.
+  `IDEMPOTENCY_KEY_REUSED`, `ENTRY_NOT_FOUND`, `TRANSFER_NOT_FOUND`, `TRANSFER_NOT_REVERSIBLE`.
 - Domain exceptions are mapped to HTTP here and nowhere else. Never swallow an exception or leak infrastructure details.
 - `docs/api/<service>.yaml` (OpenAPI) describes only what the code implements, plus a "Not built yet" list. Update it in the same change
   whenever an endpoint, field, status code or error body changes.
@@ -50,7 +50,8 @@ paths:
 ## Security
 
 JWT resource server with scopes `accounts:read`, `accounts:write`, `transfers:read`, `transfers:write`, `ledger:book`, `ledger:admin`. A
-customer sees and moves only their own money. Reversals need `ledger:admin`. Services forward the user's JWT, with one exception: a booking
+customer sees and moves only their own money. Reversing a transfer needs `ledger:admin` at `transfers-service`, which then
+reverses the booking at `ledger-service` with its own identity and `ledger:book` (`reverse-journal-entry.md` Q10). Services forward the user's JWT, with one exception: a booking
 is made with the calling service's own identity and the `ledger:book` scope, on `/internal/**` only, because the recovery job retries it
 without a user (`book-journal-entry.md` Q11). The caller still checks that the customer owns the account they send from. Funding from
 SETTLEMENT needs `ledger:admin` (Q12).

@@ -239,8 +239,8 @@ class CloseAccountIT {
     }
 
     // The first two examples, a booking to a closed account, are tested in BookJournalEntryIT Rule 2: the ledger sees a
-    // first attempt after closing and a late retry of one never booked as the same request. The reversal example waits
-    // for the reversal story.
+    // first attempt after closing and a late retry of one never booked as the same request. The reversal example is tested
+    // in ReverseJournalEntryIT Rule 4.
     @Nested
     @DisplayName("Rule 3: Must refuse any booking that touches a closed account")
     class Rule3 {

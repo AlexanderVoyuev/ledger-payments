@@ -222,6 +222,29 @@ class BookingControllerTest {
 	}
 
 	/**
+	 * A reversal is asked for by naming the transfer, never by sending postings (reverse-journal-entry.md Q1): otherwise a
+	 * "reversal" could move any amount between any customers. So it is no kind of booking here, and nothing is booked.
+	 */
+	@Test
+	void refusesAReversalWithTheCallersOwnPostingsAsAnInvalidRequest() {
+		givenTheTransfersServiceToken();
+
+		MvcTestResult response = mvc.post().uri("/internal/bookings")
+			.header(HttpHeaders.AUTHORIZATION, "Bearer transfers-service-token")
+			.header("Idempotency-Key", "T1")
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{"kind": "REVERSAL", "postings": [
+					  {"accountId": "6d2a9f31-4c8e-4b07-9e15-3a7c0d8b2f64", "amountMinor": 5000, "currency": "EUR"},
+					  {"accountId": "b3e81d5a-9f24-4c6b-8a07-2e5d7c1f9b43", "amountMinor": -5000, "currency": "EUR"}]}""")
+			.exchange();
+
+		assertThat(response).hasStatus(400).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+		assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("VALIDATION_FAILED");
+		verifyNoInteractions(booking);
+	}
+
+	/**
 	 * The caller's id for a booking is its Idempotency-Key (book-journal-entry.md Rule 5, Q20). One of only spaces is no
 	 * id, so the request is invalid, and nothing is booked.
 	 */
