@@ -46,12 +46,12 @@ From `backend/`:
 ./gradlew :ledger-service:test --tests '*MoneyTest.someMethod'             # one method
 ./gradlew :ledger-service:test --tests '*BookJournalEntryIT'               # one acceptance class
 ./gradlew :ledger-service:test --tests '*HexagonalArchitectureTests'       # layer check only, no Docker needed
-./gradlew :ledger-service:bootRun                # start one service (first: docker compose up -d postgres, in the root)
+./gradlew :ledger-service:bootRun                # start one service (first: docker compose up -d postgres kafka, in the root)
 ./gradlew :ledger-service:bootTestRun            # the same, with its database from Testcontainers
 ```
 
-From the root, `docker compose up --build` starts the whole backend. Only the gateway (:8080) and Postgres (:5432, loopback) are published to
-the host.
+From the root, `docker compose up --build` starts the whole backend. Only the gateway (:8080), and Postgres (:5432) and Kafka (:9092) on
+loopback, are published to the host.
 
 From `frontend/`: `npm run dev` (:5173, proxies `/api` to the gateway), `npm test -- --run`, `npm run build` (type check and production
 build), `npm run format` (Prettier).
@@ -195,7 +195,7 @@ Verify coverage, service boundaries, no AI smells. Update CLAUDE.md or the match
 - UI mockups: https://claude.ai/artifact/BVYhvzwoawfaczHDSnmsDU
 - Architecture decisions: numbered ADRs in `docs/adr/`.
 
-## Status (2026-12-24)
+## Status (2026-12-25)
 
 `docs/specs/open-account.md` is agreed: rules 1 to 7 are implemented (the rule 2 checks that needed bookings are tested with
 `book-journal-entry.md` and `posting-history.md`), except its note from `close-account.md` on the permission check; its other note
@@ -214,13 +214,16 @@ the "no postings" check of `open-account.md` rule 2, and orders lines by the ord
 Its Rule 2 shows the transfer id as the caller sent it, as text (Q10).
 `docs/specs/reverse-journal-entry.md` is agreed (2026-12-23), with Q1 to Q11; Rules 1 to 7 are implemented. Its Q1 changes Q1 of
 `book-journal-entry.md` for reversals: the caller names the transfer, and the ledger builds the mirror.
+`docs/specs/publish-journal-entries.md` is agreed (2026-12-25), with Q1 to Q14; Rules 1 to 5 are implemented (Rule 3 with
+one relay at a time, ADR 11). The topic is created by the broker with its defaults, not yet with the retention of Q9.
 `docs/specs/send-transfer.md` is agreed (2026-12-21), for `transfers-service` in Kotlin (ADR 7); none of its rules is implemented, and it
 waits for booking; Q12 (at most 1,000,000.00 per transfer, fee included) was added the same day. Nothing else is built yet. Update this
 section when a spec or rule changes state.
 
-Not in the build yet; add each with the first code that needs it: Kafka and the outbox, `events-contract`, Resilience4j,
+Not in the build yet; add each with the first code that needs it: `events-contract`, Resilience4j,
 OpenTelemetry and Jaeger, `integrationTest`, jqwik, WireMock, Toxiproxy, contract tests. `ledger_owner` owns `ledger_db` and runs its migrations;
-`ledger-service` connects as `ledger_app`, and so do the tests (`TestcontainersConfiguration`).
+`ledger-service` connects as `ledger_app`, and so do the tests (`TestcontainersConfiguration`). A test that starts the whole service also
+imports `KafkaTestcontainersConfiguration`, because the outbox relay runs in it.
 
 Build order:
 
@@ -240,7 +243,8 @@ Do not settle these silently. Raise the question in /discover for the feature th
    internal booking command, only between SETTLEMENT and a customer account.
 3. ~~**Who calculates the fee**~~ Settled in `send-transfer.md` (Q5): `transfers-service`. It keeps the fee on the transfer and sends it as
    its own posting in the booking (`book-journal-entry.md` Q1).
-4. **Key of `ledger.entries`.** It is the account id, but one entry touches several accounts. One event per posting, or key by entry id?
+4. ~~**Key of `ledger.entries`.**~~ Settled in `publish-journal-entries.md` (Q1): one event per posting, keyed by account id, so each
+   account's events keep the order of its balance.
 5. HTTP contract tests: Spring Cloud Contract or Pact?
 
 Proposed defaults, to be confirmed in the spec: a reversal that would push the receiver below zero is rejected with `INSUFFICIENT_FUNDS`;

@@ -41,7 +41,15 @@ Commands are synchronous REST (`RestClient` HTTP interfaces). Facts are Kafka ev
 
 ## Events (`adapter/*/messaging`)
 
-- A polling relay (`FOR UPDATE SKIP LOCKED`) publishes the outbox to `ledger.entries` or `transfers.events`.
+- A polling relay publishes the outbox to `ledger.entries` or `transfers.events`.
+- In `ledger-service` only one relay publishes at a time, never several with `SKIP LOCKED`: they would publish one account's events out of
+  order (`publish-journal-entries.md` Rule 3, Q5). It holds a session lock, and reads and marks events in that same session
+  (ADR 11). An event that cannot be published is retried, and nothing overtakes it (Q6). After a failed send the relay pauses, from 200 ms
+  up to 10 seconds (Q14).
+- `OutboxAlert` logs one ERROR line when the oldest waiting event is 5 minutes old (Q13). Schedule it, and anything else that must run while
+  the relay hangs, with `fixedRate`: Spring runs all `fixedDelay` tasks on one thread.
+- `ledger.entries` has one event per posting, keyed by account id (Q1).
 - Consumers record processed event ids and skip duplicates.
 - Event schemas live in the versioned `events-contract` module. Never share domain classes.
-- W3C `traceparent` travels in HTTP and Kafka headers. The trace id is in every log line.
+- W3C `traceparent` travels in HTTP and Kafka headers (in `ledger.entries` once tracing is built, `publish-journal-entries.md` Q11). The
+  trace id is in every log line.

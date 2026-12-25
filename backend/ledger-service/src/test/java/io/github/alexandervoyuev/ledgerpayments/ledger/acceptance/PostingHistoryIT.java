@@ -14,6 +14,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
+import io.github.alexandervoyuev.ledgerpayments.ledger.KafkaTestcontainersConfiguration;
 import io.github.alexandervoyuev.ledgerpayments.ledger.LedgerInvariants;
 import io.github.alexandervoyuev.ledgerpayments.ledger.TestClock;
 import io.github.alexandervoyuev.ledgerpayments.ledger.TestTokens;
@@ -40,7 +41,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import({ TestcontainersConfiguration.class, TestTokens.class, TestClock.class })
+@Import({ TestcontainersConfiguration.class, KafkaTestcontainersConfiguration.class, TestTokens.class, TestClock.class })
 @ExtendWith(LedgerInvariants.class)
 class PostingHistoryIT {
 

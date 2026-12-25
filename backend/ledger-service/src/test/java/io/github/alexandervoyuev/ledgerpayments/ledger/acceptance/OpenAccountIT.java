@@ -12,6 +12,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
+import io.github.alexandervoyuev.ledgerpayments.ledger.KafkaTestcontainersConfiguration;
 import io.github.alexandervoyuev.ledgerpayments.ledger.LedgerInvariants;
 import io.github.alexandervoyuev.ledgerpayments.ledger.TestClock;
 import io.github.alexandervoyuev.ledgerpayments.ledger.TestClock.MovableClock;
@@ -42,7 +43,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import({ TestcontainersConfiguration.class, TestTokens.class, TestClock.class })
+@Import({ TestcontainersConfiguration.class, KafkaTestcontainersConfiguration.class, TestTokens.class, TestClock.class })
 @ExtendWith(LedgerInvariants.class)
 class OpenAccountIT {
 

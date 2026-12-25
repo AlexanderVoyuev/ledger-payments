@@ -33,6 +33,12 @@ public class TestTokens {
 		return NimbusJwtDecoder.withPublicKey((RSAPublicKey) KEYS.getPublic()).build();
 	}
 
+	/** For a copy of the service in a process of its own, which cannot use the decoder above. */
+	public static String publicKeyAsPem() {
+		return "-----BEGIN PUBLIC KEY-----\n" + Base64.getMimeEncoder().encodeToString(KEYS.getPublic().getEncoded())
+				+ "\n-----END PUBLIC KEY-----\n";
+	}
+
 	private static final String READ_AND_WRITE = "accounts:read accounts:write";
 
 	public static String tokenFor(String customerId) {

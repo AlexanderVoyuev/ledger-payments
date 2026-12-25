@@ -1,5 +1,10 @@
 # Test-only settings, loaded beside src/main/resources/application.yaml.
 spring:
+  datasource:
+    hikari:
+      # Without Ryuk, Testcontainers removes the database while the service still shuts down, and the outbox relay's last
+      # run would wait the default 30 seconds for a connection.
+      connection-timeout: 5000
   test:
     database:
       # Never swap the real PostgreSQL for an embedded database (test-rules.md: never use H2). Slice tests such as

@@ -18,7 +18,7 @@ Work in progress. The core of the ledger is built and tested; sending a transfer
 
 | Part | State |
 |---|---|
-| `ledger-service` | Accounts, bookings, posting history and reversals work. Events (outbox and Kafka) are not built yet. |
+| `ledger-service` | Accounts, bookings, posting history and reversals work. Every booking is published to Kafka through an outbox; its guarantees are not finished yet. |
 | `transfers-service` | Skeleton. The behaviour is agreed in a spec, none of it is implemented. |
 | `api-gateway` | Routes `/api/v1/accounts/**` and `/api/v1/transfers/**`. No token checks or rate limits yet. |
 | `frontend` | Skeleton: an empty page with a header. |
@@ -33,9 +33,10 @@ Each feature starts as a spec with rules and examples, and its acceptance tests 
 | [Book a journal entry](docs/specs/book-journal-entry.md) | `ledger-service` | implemented |
 | [Posting history](docs/specs/posting-history.md) | `ledger-service` | implemented |
 | [Reverse a journal entry](docs/specs/reverse-journal-entry.md) | `ledger-service` | implemented |
+| [Publish journal entries](docs/specs/publish-journal-entries.md) | `ledger-service` | in progress: rules 1 to 5 of 7 |
 | [Send a transfer](docs/specs/send-transfer.md) | `transfers-service` | agreed, not implemented |
 
-Next: the ledger's outbox and its concurrency and property tests, then transfers with fee, idempotency and recovery after a timeout, then
+Next: the rest of the ledger's outbox and its concurrency and property tests, then transfers with fee, idempotency and recovery after a timeout, then
 the UI.
 
 ## What the ledger guarantees
@@ -67,7 +68,7 @@ The gateway never routes `/internal/**`; those endpoints are for other services 
 Requirements: Docker with Compose, and Node.js 24 or 26 for the UI. JDK 25 to work on the backend.
 
 ```sh
-docker compose up --build    # Postgres and the services; the gateway is on http://localhost:8080
+docker compose up --build    # Postgres, Kafka and the services; the gateway is on http://localhost:8080
 
 cd frontend
 npm ci
