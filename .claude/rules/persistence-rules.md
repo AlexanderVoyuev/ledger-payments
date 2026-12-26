@@ -40,7 +40,8 @@ paths:
   closing time, the foreign key that keeps a posting in its account's currency (`posting_in_account_currency`), the unique source id on
   `journal_entry` (`journal_entry_one_per_request`), the order of postings: `posting.seq` generated always and unique
   (`posting_seq_unique`), with its sequence's cache of 1 (ADR 10), and the same for
-  `outbox_event.seq`, whose rows the service may mark as published but never change, and the TCP settings on the database (keepalive and
+  `outbox_event.seq`, whose rows the service may mark as published but never change, the trigger that
+  refuses to delete an unpublished event (`outbox_event_only_published_deleted`), and the TCP settings on the database (keepalive and
   `tcp_user_timeout`), which free the locks of a host that disappeared (ADR 11).
 
 Tests: `@DataJpaTest` on PostgreSQL through Testcontainers, never H2. See `test-rules.md`.

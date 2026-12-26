@@ -33,8 +33,8 @@ before you create the first class in a layer.
 
 ## Commands
 
-Monorepo: `backend/` is one Gradle build with one project per service, `frontend/` is an npm project. Gradle wrapper, Kotlin DSL, Java 25
-toolchain, Spring Boot 4.2. Docker must be running, because tests use Testcontainers.
+Monorepo: `backend/` is one Gradle build with one project per service and `events-contract`, `frontend/` is an npm project. Gradle
+wrapper, Kotlin DSL, Java 25 toolchain, Spring Boot 4.2. Docker must be running, because tests use Testcontainers.
 
 From `backend/`:
 
@@ -214,13 +214,13 @@ the "no postings" check of `open-account.md` rule 2, and orders lines by the ord
 Its Rule 2 shows the transfer id as the caller sent it, as text (Q10).
 `docs/specs/reverse-journal-entry.md` is agreed (2026-12-23), with Q1 to Q11; Rules 1 to 7 are implemented. Its Q1 changes Q1 of
 `book-journal-entry.md` for reversals: the caller names the transfer, and the ledger builds the mirror.
-`docs/specs/publish-journal-entries.md` is agreed (2026-12-25), with Q1 to Q14; Rules 1 to 5 are implemented (Rule 3 with
-one relay at a time, ADR 11). The topic is created by the broker with its defaults, not yet with the retention of Q9.
+`docs/specs/publish-journal-entries.md` is agreed (2026-12-25), with Q1 to Q16; Rules 1 to 7 are implemented (Rule 3 with
+one relay at a time, ADR 11).
 `docs/specs/send-transfer.md` is agreed (2026-12-21), for `transfers-service` in Kotlin (ADR 7); none of its rules is implemented, and it
 waits for booking; Q12 (at most 1,000,000.00 per transfer, fee included) was added the same day. Nothing else is built yet. Update this
 section when a spec or rule changes state.
 
-Not in the build yet; add each with the first code that needs it: `events-contract`, Resilience4j,
+Not in the build yet; add each with the first code that needs it: Resilience4j,
 OpenTelemetry and Jaeger, `integrationTest`, jqwik, WireMock, Toxiproxy, contract tests. `ledger_owner` owns `ledger_db` and runs its migrations;
 `ledger-service` connects as `ledger_app`, and so do the tests (`TestcontainersConfiguration`). A test that starts the whole service also
 imports `KafkaTestcontainersConfiguration`, because the outbox relay runs in it.

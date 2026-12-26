@@ -23,9 +23,7 @@ import org.springframework.stereotype.Component;
 @Component
 class OutboxRelay {
 
-	private static final String TOPIC = "ledger.entries";
-
-	private static final String LOCK_KEY = "outbox-relay:" + TOPIC;
+	private static final String LOCK_KEY = "outbox-relay:" + EntriesTopic.NAME;
 
 	private static final Duration FIRST_PAUSE = Duration.ofMillis(200);
 
@@ -113,7 +111,7 @@ class OutboxRelay {
 
 	/** The id is a header, so a consumer can skip a repeat before it reads the event. */
 	private static ProducerRecord<String, String> message(StoredEvent event) {
-		ProducerRecord<String, String> message = new ProducerRecord<>(TOPIC, event.key(), event.payload());
+		ProducerRecord<String, String> message = new ProducerRecord<>(EntriesTopic.NAME, event.key(), event.payload());
 		message.headers().add("event-id", event.eventId().getBytes(StandardCharsets.UTF_8));
 		return message;
 	}

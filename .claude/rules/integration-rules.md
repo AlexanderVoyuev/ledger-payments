@@ -48,8 +48,12 @@ Commands are synchronous REST (`RestClient` HTTP interfaces). Facts are Kafka ev
   up to 10 seconds (Q14).
 - `OutboxAlert` logs one ERROR line when the oldest waiting event is 5 minutes old (Q13). Schedule it, and anything else that must run while
   the relay hangs, with `fixedRate`: Spring runs all `fixedDelay` tasks on one thread.
-- `ledger.entries` has one event per posting, keyed by account id (Q1).
+- `ledger.entries` has one event per posting, keyed by account id (Q1), and keeps its events without a limit (Q9): `EntriesTopic` sets that
+  on the topic every minute, whoever created it.
 - Consumers record processed event ids and skip duplicates.
-- Event schemas live in the versioned `events-contract` module. Never share domain classes.
+- Event schemas live in the versioned `events-contract` module, one file per version: `<topic>/<type>.v<N>.schema.json`. Never share domain
+  classes. Every event names its `type` and `version` in its body, and the tests check it against its schema. The schema describes every
+  field in words. A new optional field, kind of booking or kind of account goes into the same version; any other change is a new version in
+  a new file (`publish-journal-entries.md` Rule 7).
 - W3C `traceparent` travels in HTTP and Kafka headers (in `ledger.entries` once tracing is built, `publish-journal-entries.md` Q11). The
   trace id is in every log line.

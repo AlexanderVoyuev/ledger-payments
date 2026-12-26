@@ -110,6 +110,8 @@ The three events of T1:
 
 - Example: The one where Kafka is down for an hour while Anna sends 10.00 EUR and then 20.00 EUR. Both are booked at once. When Kafka is
   back, both sets of events are published without anyone stepping in, and Anna's are in order.
+- Example: The one where Kafka is down when `ledger-service` starts. The service starts and books T1 as usual, and publishes its events
+  once Kafka is back.
 - Counter-example: The one where the ledger's own database is down. Nothing is booked, so there is nothing to publish: the outbox protects
   against losing Kafka, not against losing the ledger.
 - Decided (Q6, 2026-12-25): an event that cannot be published is tried again with growing pauses, nothing overtakes it, and an alert is
@@ -150,10 +152,18 @@ The three events of T1:
 
 - Every event names its type and version. The format is a JSON Schema in the shared `events-contract` module (CLAUDE.md), and every event
   the ledger publishes is checked against it in the tests.
+- Every field that the ledger publishes is described in the contract, so a consumer never has to guess what it means.
 - Counter-example: The one where Phase 2 adds a new kind of booking, such as a payout. That is not a new version (Q10).
+- Counter-example: The one where Phase 2 books on a new kind of account, such as FX. That is not a new version either (Q16).
 - Decided (Q10, 2026-12-25): the contract says that new kinds of booking may appear, and a consumer must accept one it does not know: the
   money still moved, and the amount and balance are readable without knowing the kind. Rejected: a fixed list of kinds, where each new kind
   is a new version that every consumer must adopt first.
 - Decided (Q11, 2026-12-25): the trace context (`traceparent`) is left out now and comes with the tracing story, because tracing is not in
   the build yet. It is a header, so adding it later breaks no consumer. Rejected: bringing tracing into this story, which makes it much
   larger.
+- Decided (Q15, 2026-12-26): the type is `POSTING_BOOKED` and the first version is 1, in the fields `type` and `version` of the event
+  itself. The schema checks them like every other field, and a stored event still says what it is. Rejected: Kafka headers, which the
+  schema cannot check and a stored event can lose, and the name `ENTRY_BOOKED`, because an entry of three postings has three events.
+- Decided (Q16, 2026-12-26): the same holds for kinds of account. The contract says that new ones may appear, such as FX in Phase 2, and a
+  consumer must accept one it does not know: the amount and balance are read the same way for every kind. Rejected: a fixed list of kinds,
+  where the first FX account is a new version that every consumer must adopt first.

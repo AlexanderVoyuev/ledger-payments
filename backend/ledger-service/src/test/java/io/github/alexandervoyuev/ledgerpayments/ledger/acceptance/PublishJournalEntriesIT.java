@@ -6,6 +6,7 @@ import static org.awaitility.Awaitility.await;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -48,6 +49,11 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.AppenderBase;
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.model.ContainerNetwork;
+import com.networknt.schema.Error;
+import com.networknt.schema.InputFormat;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SchemaRegistryConfig;
+import com.networknt.schema.SpecificationVersion;
 import com.zaxxer.hikari.HikariDataSource;
 import io.github.alexandervoyuev.ledgerpayments.ledger.KafkaTestcontainersConfiguration;
 import io.github.alexandervoyuev.ledgerpayments.ledger.LedgerInvariants;
@@ -59,6 +65,7 @@ import io.github.alexandervoyuev.ledgerpayments.ledger.TestcontainersConfigurati
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.AlterConfigOp;
+import org.apache.kafka.clients.admin.Config;
 import org.apache.kafka.clients.admin.ConfigEntry;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -90,6 +97,7 @@ import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Acceptance tests for {@code docs/specs/publish-journal-entries.md}. They read {@code ledger.entries} from Kafka as a
@@ -282,25 +290,6 @@ class PublishJournalEntriesIT {
             String e1 = newestEntryId(holders.get("Anna"));
             expected.addAll(events(e1, "Anna -5050, John +5000, FEE +50", holders));
             assertThat(publishedEvents(holders, expected)).containsExactlyInAnyOrderElementsOf(expected);
-        }
-
-        /** Books a transfer at the copy of the service on this port, over HTTP. */
-        private HttpResponse<String> bookAt(int port, String postings, Map<String, Holder> holders) throws Exception {
-            HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/internal/bookings"))
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestTokens.serviceTokenFor(TRANSFERS_SERVICE))
-                    .header(IDEMPOTENCY_KEY, UUID.randomUUID().toString())
-                    .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
-                    .timeout(Duration.ofSeconds(10))
-                    .POST(HttpRequest.BodyPublishers.ofString(bookingBody("TRANSFER", postings, holders))).build();
-            try (HttpClient client = HttpClient.newHttpClient()) {
-                return client.send(request, HttpResponse.BodyHandlers.ofString());
-            }
-        }
-
-        private static int portOf(Path log) {
-            Matcher started = Pattern.compile("Tomcat started on port (\\d+)").matcher(read(log));
-            assertThat(started.find()).isTrue();
-            return Integer.parseInt(started.group(1));
         }
 
         /** Cuts the database connection of {@code booking} while it waits for the lock on {@code holder}'s account. */
@@ -715,11 +704,6 @@ class PublishJournalEntriesIT {
             return book(UUID.randomUUID().toString(), "Anna -1050, John +1000, FEE +50", holders);
         }
 
-        private String entryId(MvcTestResult booked) {
-            assertThat(booked).hasStatus(201);
-            return body(booked).required("id").asString();
-        }
-
         private List<ConsumerRecord<String, String>> on(Holder holder, List<ConsumerRecord<String, String>> messages) {
             return messages.stream().filter(message -> message.key().equals(holder.accountId())).toList();
         }
@@ -740,9 +724,7 @@ class PublishJournalEntriesIT {
                 MvcTestResult booked = bookT(holders);
                 locks.setAutoCommit(false);
                 int lockHolder = lockWaitingEventOf(locks, anna);
-                while (pool.size() < dataSource.unwrap(HikariDataSource.class).getMaximumPoolSize()) {
-                    pool.add(dataSource.getConnection());
-                }
+                takeRemainingConnections(pool);
                 execute(locks, "SELECT pg_advisory_unlock_all()");
 
                 JdbcClient jdbc = JdbcClient.create(new SingleConnectionDataSource(pool.getLast(), true));
@@ -853,6 +835,44 @@ class PublishJournalEntriesIT {
                     .containsExactly(10000L, 9000L, 7000L);
         }
 
+        // A second copy of the service starts, books and publishes. The one this test runs in has no database connection until
+        // the events have arrived, so it cannot publish them instead.
+        @Test
+        @DisplayName("The one where Kafka is down when `ledger-service` starts. The service starts and books T1 as usual, and "
+                + "publishes its events once Kafka is back.")
+        void startsAndBooksWhileKafkaIsDownAndPublishesLater(@TempDir Path logs) throws Exception {
+            Map<String, Holder> holders = annaJohnFeeAndSettlement();
+            assertThat(messagesOf(fundAnna(holders), 2)).hasSize(2);
+            Path log = logs.resolve("second-copy.log");
+            Process secondCopy = null;
+            List<Connection> pool = new ArrayList<>();
+            try {
+                setKafkaPaused(true);
+                secondCopy = startSecondCopy(log);
+                takeRemainingConnections(pool);
+                Instant sent = Instant.now();
+                HttpResponse<String> booked = bookAt(portOf(log), "Anna -5050, John +5000, FEE +50", holders);
+                assertThat(Duration.between(sent, Instant.now())).isLessThan(AT_ONCE);
+                assertThat(booked.statusCode()).isEqualTo(201);
+                setKafkaPaused(false);
+
+                String e1 = json.readTree(booked.body()).required("id").asString();
+                assertThat(firstReadOf(e1, 3).stream().map(PublishJournalEntriesIT.this::event))
+                        .containsExactlyInAnyOrderElementsOf(events(e1, "Anna -5050, John +5000, FEE +50", holders));
+            }
+            finally {
+                setKafkaPaused(false);
+                for (Connection connection : pool) {
+                    connection.close();
+                }
+                if (secondCopy != null) {
+                    secondCopy.destroyForcibly().waitFor(10, SECONDS);
+                }
+            }
+            assertThat(balance(holders.get("Anna"))).isEqualTo(4950L);
+            assertThat(balance(holders.get("John"))).isEqualTo(5000L);
+        }
+
         // To the service, a database that is down ends its sessions and takes no new ones. A last booking on the same
         // accounts proves "nothing to publish" without waiting, as in Rule 1.
         @Test
@@ -921,7 +941,10 @@ class PublishJournalEntriesIT {
 
         /** The entry's events once {@code count} different ones have arrived. A repeat after an outage is allowed (Rule 4). */
         private List<ConsumerRecord<String, String>> firstReadOf(MvcTestResult booked, int count) {
-            String entryId = body(booked).required("id").asString();
+            return firstReadOf(entryId(booked), count);
+        }
+
+        private List<ConsumerRecord<String, String>> firstReadOf(String entryId, int count) {
             return withoutRepeats(messages(message -> event(message).entryId().equals(entryId),
                     found -> withoutRepeats(found).size() >= count, PUBLISHED_AFTER_AN_OUTAGE_WITHIN));
         }
@@ -930,29 +953,6 @@ class PublishJournalEntriesIT {
         private static List<ConsumerRecord<String, String>> withoutRepeats(List<ConsumerRecord<String, String>> messages) {
             Set<UUID> handled = new HashSet<>();
             return messages.stream().filter(message -> handled.add(eventId(message))).toList();
-        }
-
-        /** Pauses Kafka, which keeps its port, unlike a restart: it answers nobody until it goes on. */
-        private <T> T whileKafkaIsDown(Supplier<T> work) {
-            try {
-                setKafkaPaused(true);
-                return work.get();
-            }
-            finally {
-                setKafkaPaused(false);
-            }
-        }
-
-        /** Tries again until it is so: Podman closes an idle connection, and the next command on it fails. */
-        private void setKafkaPaused(boolean paused) {
-            DockerClient docker = kafka.getDockerClient();
-            String id = kafka.getContainerId();
-            await().atMost(Duration.ofSeconds(10)).ignoreExceptions().until(() -> {
-                if (docker.inspectContainerCmd(id).exec().getState().getPaused() != paused) {
-                    (paused ? docker.pauseContainerCmd(id) : docker.unpauseContainerCmd(id)).exec();
-                }
-                return docker.inspectContainerCmd(id).exec().getState().getPaused() == paused;
-            });
         }
 
         private <T> T whileTheDatabaseIsDown(Supplier<T> work) throws SQLException {
@@ -1003,6 +1003,284 @@ class PublishJournalEntriesIT {
                 super.stop();
             }
 
+        }
+
+    }
+
+    @Nested
+    @DisplayName("Rule 6: Must keep an event until it is published, and clean it up later")
+    class Rule6 {
+
+        // The spec sets no time for the cleanup, only which events it may remove. The tests give it this long to run.
+        private static final Duration CLEANED_UP_WITHIN = Duration.ofSeconds(15);
+
+        // The days pass on the service's clock. An event that is kept looks the same as a cleanup that never ran, so the
+        // first money is published more than 7 days ago in every row: once it is removed, the cleanup has run. The outbox
+        // has no API, so the tests look into its table.
+        @ParameterizedTest(name = "{0}: {1}")
+        @CsvSource(delimiter = '|', textBlock = """
+                # event                                  | outcome                   | T1's events in the outbox
+                published 6 days ago                     | kept in the outbox        | 3
+                published more than 7 days ago           | removed from the outbox   | 0
+                booked 8 days ago, still not published   | kept, however old         | 3
+                """)
+        void removesAnEventOnlyOnceItWasPublishedMoreThanSevenDaysAgo(String event, String outcome, int inOutbox) {
+            Map<String, Holder> holders = annaJohnFeeAndSettlement();
+            String firstMoney = entryId(fundAnna(holders));
+            awaitNotedAsPublished(firstMoney, 2);
+
+            String t1 = switch (event) {
+                case "published 6 days ago" -> {
+                    clock.moveForward(Duration.ofDays(1).plusSeconds(1));
+                    String booked = bookT1(holders);
+                    awaitNotedAsPublished(booked, 3);
+                    clock.moveForward(Duration.ofDays(6));
+                    awaitRemovedFromOutbox(firstMoney);
+                    yield booked;
+                }
+                case "published more than 7 days ago" -> {
+                    String booked = bookT1(holders);
+                    awaitNotedAsPublished(booked, 3);
+                    clock.moveForward(Duration.ofDays(7).plusSeconds(1));
+                    awaitRemovedFromOutbox(firstMoney);
+                    yield booked;
+                }
+                case "booked 8 days ago, still not published" -> whileKafkaIsDown(() -> {
+                    String booked = bookT1(holders);
+                    clock.moveForward(Duration.ofDays(8));
+                    awaitRemovedFromOutbox(firstMoney);
+                    assertThat(inOutbox(booked, "published_at IS NULL")).isEqualTo(3);
+                    return booked;
+                });
+                default -> throw new IllegalArgumentException(event);
+            };
+
+            assertThat(inOutbox(t1, "true")).isEqualTo(inOutbox);
+            // Removed or kept, each was published: the late ones too, once Kafka is back.
+            assertThat(messages(message -> event(message).entryId().equals(t1),
+                    found -> found.stream().map(PublishJournalEntriesIT::eventId).distinct().count() == 3,
+                    Duration.ofSeconds(20)).stream().map(PublishJournalEntriesIT::eventId).distinct()).hasSize(3);
+        }
+
+        // A repeat of T1 answers with entry E1 as the journal has it, every posting included.
+        @Test
+        @DisplayName("Counter-example: The one where the events of T1 have been removed from the outbox. Entry E1, its postings and "
+                + "Anna's history are unchanged: the outbox is a queue, and the journal is the record.")
+        void changesNothingInTheJournalWhenTheEventsAreRemoved() {
+            Map<String, Holder> holders = annaJohnFeeAndSettlement();
+            Holder anna = holders.get("Anna");
+            assertThat(fundAnna(holders)).hasStatus(201);
+            String t1 = UUID.randomUUID().toString();
+            MvcTestResult e1 = book(t1, "Anna -5050, John +5000, FEE +50", holders);
+            awaitNotedAsPublished(entryId(e1), 3);
+            JsonNode historyBefore = history(anna);
+            assertThat(historyBefore.required("items")).hasSize(2);
+
+            clock.moveForward(Duration.ofDays(7).plusSeconds(1));
+            awaitRemovedFromOutbox(entryId(e1));
+
+            assertThat(history(anna)).isEqualTo(historyBefore);
+            assertThat(balance(anna)).isEqualTo(4950L);
+            assertThat(balance(holders.get("John"))).isEqualTo(5000L);
+            MvcTestResult repeat = book(t1, "Anna -5050, John +5000, FEE +50", holders);
+            assertThat(repeat).hasStatus(201).hasHeader(REPLAYED, "true");
+            assertThat(body(repeat)).isEqualTo(body(e1));
+        }
+
+        // Not an example but the decision under this rule. Kafka removes events by age or by size; -1 is no limit.
+        @Test
+        @DisplayName("Decided (Q9, 2026-12-25): `ledger.entries` keeps its events without a limit")
+        void keepsTheEventsOnTheTopicWithoutALimit() throws Exception {
+            Map<String, Holder> holders = annaJohnFeeAndSettlement();
+            // The topic exists for certain once something is published.
+            assertThat(messagesOf(fundAnna(holders), 2)).hasSize(2);
+
+            Config config = topicConfig();
+            assertThat(config.get("cleanup.policy").value()).isEqualTo("delete");
+            assertThat(config.get("retention.ms").value()).isEqualTo("-1");
+            assertThat(config.get("retention.bytes").value()).isEqualTo("-1");
+        }
+
+        private String bookT1(Map<String, Holder> holders) {
+            return entryId(book(UUID.randomUUID().toString(), "Anna -5050, John +5000, FEE +50", holders));
+        }
+
+        /** Its age counts from this note, not from its arrival on the topic a moment earlier. */
+        private void awaitNotedAsPublished(String entryId, int events) {
+            await().atMost(PUBLISHED_WITHIN).until(() -> inOutbox(entryId, "published_at IS NOT NULL") == events);
+        }
+
+        private void awaitRemovedFromOutbox(String entryId) {
+            await().atMost(CLEANED_UP_WITHIN).until(() -> inOutbox(entryId, "true") == 0);
+        }
+
+        /** How many of the entry's events are in the outbox and meet the condition. */
+        private int inOutbox(String entryId, String condition) {
+            return JdbcClient.create(dataSource)
+                    .sql("SELECT count(*) FROM outbox_event WHERE payload ->> 'entryId' = :entryId AND " + condition)
+                    .param("entryId", entryId).query(Integer.class).single();
+        }
+
+    }
+
+    @Nested
+    @DisplayName("Rule 7: Must keep the format of events readable for existing consumers")
+    class Rule7 {
+
+        // The contract as the shared `events-contract` module has it, on the classpath.
+        private static final String CONTRACT = "/ledger.entries/posting-booked.v1.schema.json";
+
+        // Every field of version 1, with a value that means something else than today's. A new meaning in the same form,
+        // such as an amount before the fee, is the one change that no schema can see.
+        private static final Map<String, Object> FIELDS_WITH_ANOTHER_MEANING = Map.ofEntries(
+                Map.entry("type", "ENTRY_BOOKED"),
+                Map.entry("version", 2),
+                Map.entry("entryId", "E1"),
+                Map.entry("postingsInEntry", "1 of 3"),
+                Map.entry("bookedAt", 1798197330),
+                Map.entry("kind", 1),
+                Map.entry("transferId", 1),
+                Map.entry("accountKind", 1),
+                Map.entry("amountMinor", -50.50),
+                Map.entry("currency", "978"),
+                Map.entry("balanceAfterMinor", 49.50));
+
+        @Test
+        @DisplayName("Every event names its type and version. The format is a JSON Schema in the shared `events-contract` module "
+                + "(CLAUDE.md), and every event the ledger publishes is checked against it in the tests.")
+        void publishesEveryEventAsItsContractSays() {
+            List<JsonNode> events = eventsOfEachKindOfBooking();
+
+            assertThat(events).hasSize(8);
+            assertThat(events).extracting(event -> event.path("type").asString()).containsOnly("POSTING_BOOKED");
+            assertThat(events).extracting(event -> event.path("version").asInt()).containsOnly(1);
+            assertThat(events).allSatisfy(event -> assertThat(problems(event)).isEmpty());
+        }
+
+        // The schema accepts a field it does not know, as consumers must, so only this test notices one that nobody described.
+        @Test
+        @DisplayName("Every field that the ledger publishes is described in the contract, so a consumer never has to guess what it "
+                + "means.")
+        void describesEveryFieldItPublishes() {
+            List<JsonNode> events = eventsOfEachKindOfBooking();
+
+            assertThat(events).hasSize(8);
+            assertThat(events).flatExtracting(JsonNode::propertyNames).allSatisfy(field ->
+                    assertThat(description(field)).as("the contract's description of %s", field).isNotBlank());
+        }
+
+        // The build refuses a change when an event with it does not fit the contract. Each change is made to an event that
+        // the ledger published, and tried on its own, so a field that the contract forgot is named.
+        @ParameterizedTest(name = "{0}: {1}")
+        @CsvSource(delimiter = '|', textBlock = """
+                # change to the event                                 | outcome
+                a new optional field is added                         | allowed; existing consumers ignore it
+                a field is removed or renamed, or its meaning changes | refused by the build; it needs a new version of the event
+                """)
+        void allowsOnlyChangesThatExistingConsumersCanRead(String change, String outcome) {
+            ObjectNode event = annasEventOfT1();
+            assertThat(problems(event)).isEmpty();
+            Map<String, JsonNode> changed = new LinkedHashMap<>();
+            if (change.equals("a new optional field is added")) {
+                changed.put("valueDate added", event.deepCopy().put("valueDate", "2026-12-25"));
+            }
+            else {
+                // A field that is in the contract but not in the list would never be tried.
+                assertThat(FIELDS_WITH_ANOTHER_MEANING.keySet()).containsExactlyInAnyOrderElementsOf(fields().propertyNames());
+                FIELDS_WITH_ANOTHER_MEANING.forEach((field, otherValue) -> {
+                    changed.put(field + " removed", without(event, field));
+                    changed.put(field + " renamed", without(event, field).set(field + "New", event.path(field)));
+                    changed.put(field + " with another meaning", event.deepCopy().putPOJO(field, otherValue));
+                });
+            }
+
+            List<String> refused = changed.entrySet().stream().filter(entry -> !problems(entry.getValue()).isEmpty())
+                    .map(Map.Entry::getKey).toList();
+
+            assertThat(refused).containsExactlyElementsOf(outcome.startsWith("allowed") ? List.of() : changed.keySet());
+        }
+
+        // Phase 2 is not built, so the payout is an event of T1 with its kind changed. A payout is no transfer, so it has no
+        // transfer id either. The contract must also say in words that new kinds may appear, or no consumer expects them.
+        @Test
+        @DisplayName("Counter-example: The one where Phase 2 adds a new kind of booking, such as a payout. That is not a new "
+                + "version (Q10).")
+        void allowsAKindOfBookingThatConsumersDoNotKnow() {
+            ObjectNode payout = without(annasEventOfT1(), "transferId").put("kind", "PAYOUT");
+
+            assertThat(problems(payout)).isEmpty();
+            assertThat(payout.path("version").asInt()).isEqualTo(1);
+            assertThat(payout.path("amountMinor").longValue()).isEqualTo(-5050L);
+            assertThat(payout.path("balanceAfterMinor").longValue()).isEqualTo(4950L);
+            assertThat(description("kind"))
+                    .contains("New kinds may appear without a new version, and a consumer must accept one it does not know");
+        }
+
+        // There is no FX account yet, so this is an event of T1 with its account's kind changed. A schema that accepts any kind
+        // is not enough: a consumer learns only from the contract's own words that it must expect new ones.
+        @Test
+        @DisplayName("Counter-example: The one where Phase 2 books on a new kind of account, such as FX. That is not a new version "
+                + "either (Q16).")
+        void allowsAKindOfAccountThatConsumersDoNotKnow() {
+            ObjectNode onAnFxAccount = annasEventOfT1().put("accountKind", "FX");
+
+            assertThat(problems(onAnFxAccount)).isEmpty();
+            assertThat(onAnFxAccount.path("version").asInt()).isEqualTo(1);
+            assertThat(description("accountKind"))
+                    .contains("New kinds may appear without a new version, and a consumer must accept one it does not know");
+        }
+
+        /** The events of every kind of booking there is: first money, T1 and its reversal. */
+        private List<JsonNode> eventsOfEachKindOfBooking() {
+            Map<String, Holder> holders = annaJohnFeeAndSettlement();
+            String t1 = UUID.randomUUID().toString();
+            List<ConsumerRecord<String, String>> messages = new ArrayList<>(messagesOf(fundAnna(holders), 2));
+            messages.addAll(messagesOf(book(t1, "Anna -5050, John +5000, FEE +50", holders), 3));
+            messages.addAll(messagesOf(reverse(t1), 3));
+            return messages.stream().map(message -> json.readTree(message.value())).toList();
+        }
+
+        private ObjectNode annasEventOfT1() {
+            Map<String, Holder> holders = annaJohnFeeAndSettlement();
+            assertThat(fundAnna(holders)).hasStatus(201);
+            MvcTestResult e1 = book(UUID.randomUUID().toString(), "Anna -5050, John +5000, FEE +50", holders);
+            assertThat(e1).hasStatus(201);
+            return messagesOf(e1, 3).stream().filter(message -> message.key().equals(holders.get("Anna").accountId()))
+                    .map(message -> (ObjectNode) json.readTree(message.value())).findFirst().orElseThrow();
+        }
+
+        private static ObjectNode without(ObjectNode event, String field) {
+            ObjectNode changed = event.deepCopy();
+            changed.remove(field);
+            return changed;
+        }
+
+        /** What the contract does not accept in the event; nothing if the event fits. */
+        private List<Error> problems(JsonNode event) {
+            // By default the validator does not check formats, such as that of an id or a time.
+            return SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12, registry -> registry
+                    .schemaRegistryConfig(SchemaRegistryConfig.builder().formatAssertionsEnabled(true).build()))
+                    .getSchema(contract(), InputFormat.JSON).validate(json.writeValueAsString(event), InputFormat.JSON);
+        }
+
+        /** What the contract says about the field, in words; empty if it says nothing. */
+        private String description(String field) {
+            return fields().path(field).path("description").asString("");
+        }
+
+        /** Every field that the contract has, by its name. */
+        private JsonNode fields() {
+            return json.readTree(contract()).required("properties");
+        }
+
+        private static String contract() {
+            try (InputStream contract = PublishJournalEntriesIT.class.getResourceAsStream(CONTRACT)) {
+                assertThat(contract).as("the contract %s", CONTRACT).isNotNull();
+                return new String(contract.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            catch (IOException ex) {
+                throw new UncheckedIOException(ex);
+            }
         }
 
     }
@@ -1062,6 +1340,67 @@ class PublishJournalEntriesIT {
     private static void execute(Connection connection, String sql) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.execute();
+        }
+    }
+
+    private String entryId(MvcTestResult booked) {
+        assertThat(booked).hasStatus(201);
+        return body(booked).required("id").asString();
+    }
+
+    /** Pauses Kafka, which keeps its port, unlike a restart: it answers nobody until it goes on. */
+    private <T> T whileKafkaIsDown(Supplier<T> work) {
+        try {
+            setKafkaPaused(true);
+            return work.get();
+        }
+        finally {
+            setKafkaPaused(false);
+        }
+    }
+
+    /** Tries again until it is so: Podman closes an idle connection, and the next command on it fails. */
+    private void setKafkaPaused(boolean paused) {
+        DockerClient docker = kafka.getDockerClient();
+        String id = kafka.getContainerId();
+        await().atMost(Duration.ofSeconds(10)).ignoreExceptions().until(() -> {
+            if (docker.inspectContainerCmd(id).exec().getState().getPaused() != paused) {
+                (paused ? docker.pauseContainerCmd(id) : docker.unpauseContainerCmd(id)).exec();
+            }
+            return docker.inspectContainerCmd(id).exec().getState().getPaused() == paused;
+        });
+    }
+
+    /** Books a transfer at the copy of the service on this port, over HTTP. */
+    private HttpResponse<String> bookAt(int port, String postings, Map<String, Holder> holders) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/internal/bookings"))
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestTokens.serviceTokenFor(TRANSFERS_SERVICE))
+                .header(IDEMPOTENCY_KEY, UUID.randomUUID().toString())
+                .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                .timeout(Duration.ofSeconds(10))
+                .POST(HttpRequest.BodyPublishers.ofString(bookingBody("TRANSFER", postings, holders))).build();
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            return client.send(request, HttpResponse.BodyHandlers.ofString());
+        }
+    }
+
+    private static int portOf(Path log) {
+        Matcher started = Pattern.compile("Tomcat started on port (\\d+)").matcher(read(log));
+        assertThat(started.find()).isTrue();
+        return Integer.parseInt(started.group(1));
+    }
+
+    /** Takes the rest of this copy's database connections, so that its relay cannot publish until they are closed. */
+    private void takeRemainingConnections(List<Connection> pool) throws SQLException {
+        while (pool.size() < dataSource.unwrap(HikariDataSource.class).getMaximumPoolSize()) {
+            pool.add(dataSource.getConnection());
+        }
+    }
+
+    private Config topicConfig() throws Exception {
+        ConfigResource topic = new ConfigResource(ConfigResource.Type.TOPIC, TOPIC);
+        try (Admin admin = Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers()))) {
+            return admin.describeConfigs(List.of(topic)).all().get(10, SECONDS).get(topic);
         }
     }
 
@@ -1308,13 +1647,17 @@ class PublishJournalEntriesIT {
 
     /** The entry of every line in the owner's history ({@code posting-history.md}). */
     private List<String> entryIdsNewestFirst(Holder holder) {
+        List<String> entryIds = new ArrayList<>();
+        history(holder).required("items").forEach(line -> entryIds.add(line.required("entryId").asString()));
+        return entryIds;
+    }
+
+    private JsonNode history(Holder holder) {
         MvcTestResult response = mvc.get().uri("/api/v1/accounts/{id}/postings", holder.accountId())
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestTokens.tokenFor(holder.customerId()))
                 .exchange();
         assertThat(response).hasStatus(200);
-        List<String> entryIds = new ArrayList<>();
-        body(response).required("items").forEach(line -> entryIds.add(line.required("entryId").asString()));
-        return entryIds;
+        return body(response);
     }
 
     private JsonNode body(MvcTestResult response) {

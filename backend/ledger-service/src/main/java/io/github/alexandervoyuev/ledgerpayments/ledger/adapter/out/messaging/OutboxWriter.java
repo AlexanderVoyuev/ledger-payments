@@ -42,14 +42,20 @@ class OutboxWriter implements EntryEventPublisher {
 	/**
 	 * What an event says about one posting; its account is the event's key. Never who owns the account or which officer
 	 * booked it (publish-journal-entries.md Q4): {@code transferId} is left out of the first money, as in the posting history.
+	 * Consumers rely on its format, which is the contract {@code posting-booked.v1.schema.json} in {@code events-contract}.
+	 * An optional field or a new kind may be added; any other change needs a new version of the event (Rule 7).
 	 */
-	private record PostingEvent(UUID entryId, int postingsInEntry, Instant bookedAt, String kind,
+	private record PostingEvent(String type, int version, UUID entryId, int postingsInEntry, Instant bookedAt, String kind,
 			@JsonInclude(JsonInclude.Include.NON_NULL) String transferId, String accountKind, long amountMinor, String currency,
 			long balanceAfterMinor) {
 
+		private static final String TYPE = "POSTING_BOOKED";
+
+		private static final int VERSION = 1;
+
 		static PostingEvent of(BookedPosting booked, BookedEntry entry, BookingSource source, LockedAccount account) {
 			Money amount = booked.posting().amount();
-			return new PostingEvent(entry.id(), entry.postings().size(), entry.bookedAt(), source.kind().name(),
+			return new PostingEvent(TYPE, VERSION, entry.id(), entry.postings().size(), entry.bookedAt(), source.kind().name(),
 					source.transferId().orElse(null), account.kind().name(), amount.amountMinor(), amount.currency().name(),
 					booked.balanceAfter().amountMinor());
 		}

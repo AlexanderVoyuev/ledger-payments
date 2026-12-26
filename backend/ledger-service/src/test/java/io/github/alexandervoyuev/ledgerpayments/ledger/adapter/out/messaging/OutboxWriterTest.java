@@ -81,6 +81,16 @@ class OutboxWriterTest {
 					List.of("FEE", 50L, 3, "TRANSFER", "T1", "2026-12-25T10:15:30.123456Z"));
 	}
 
+	/** A consumer finds the event's format by its type and version, so both are in the event itself (Rule 7, Q15). */
+	@Test
+	void namesTheTypeAndVersionOfEachEvent() {
+		publishT1(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+
+		assertThat(jdbc.sql("SELECT payload ->> 'type' AS type, (payload -> 'version')::int AS version FROM outbox_event")
+			.query((row, n) -> row.getString("type") + " " + row.getInt("version"))
+			.list()).containsExactly("POSTING_BOOKED 1", "POSTING_BOOKED 1", "POSTING_BOOKED 1");
+	}
+
 	/** T1, booked as {@code e1}: Anna held 100.00 EUR and sends John 50.00 EUR, with a fee of 0.50 EUR. */
 	private void publishT1(UUID e1, UUID anna, UUID john, UUID fee) {
 		outbox.publish(
