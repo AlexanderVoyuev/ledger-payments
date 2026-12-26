@@ -16,6 +16,12 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
+  # Keycloak, as customers reach it: every token names this address (sign-in.md Q1).
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: http://localhost:8180/realms/ledger-payments
   threads:
     virtual:
       enabled: true

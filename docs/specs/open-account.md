@@ -68,6 +68,8 @@ As a bank customer, I want to open an account in a chosen currency and see its b
 - Decided (Q4): another customer's account is "not found", so account ids cannot be probed. Finding a customer by name or email is a separate
   story, and must never show their accounts or balances.
 - Decided (Q5): a list of the customer's own accounts is the next story.
+- Note from `sign-in.md` (Q7, 2026-12-26): reading an account needs the permission to read accounts. A sign-in without it is refused as
+  "missing permission".
 
 ## Rule 5: Must open at most one account per request key and customer
 

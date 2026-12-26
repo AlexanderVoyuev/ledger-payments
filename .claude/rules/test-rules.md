@@ -24,7 +24,8 @@ Acceptance tests (`*IT`) live in `<service root package>/acceptance/`. Unit and 
 - **Web:** `@WebMvcTest(<Controller>.class)` with `@MockitoBean` for the in-ports. Mocks are allowed only here, never in acceptance tests. For
   a rejected request, assert the status, the problem `code` and `verifyNoInteractions(<useCase>)`.
 - **Acceptance:** `@SpringBootTest` + MockMvc with Testcontainers (Postgres, Kafka) through `@ServiceConnection`. WireMock stands in for
-  another service.
+  another service. Tokens come from `TestTokens`; only sign-in tests run Keycloak (`KeycloakTestcontainersConfiguration`), with the same
+  setup file as Docker Compose.
 - **Contract:** a breaking change to the transfers-to-ledger API or to an event schema must fail CI.
 - **Never use H2.** Locks, the deferred trigger, `SKIP LOCKED` and `REVOKE` only mean something on real PostgreSQL. Connect as the restricted
   app role, not as the owner.
@@ -34,7 +35,8 @@ Acceptance tests (`*IT`) live in `<service root package>/acceptance/`. Unit and 
 - One acceptance class per spec, named `<Feature>IT`, with a class Javadoc naming the spec file.
 - `@DisplayName` copies the spec: "Rule N: <rule text>" on the `@Nested` class, "The one where ..." on each example.
 - A spec table becomes `@ParameterizedTest` + `@CsvSource(textBlock = ...)`, with `#` comment rows for groups and boundaries.
-- State is set up only through the API. Private HTTP helper methods inside the test class are fine.
+- State is set up only through the API. Private HTTP helper methods inside the test class are fine. In sign-in tests, customers use
+  Keycloak's own pages, and its admin API is only for what the bank's operator does, such as giving a service a new password.
 - Acceptance tests share one Spring context and database, and nothing rolls back. Every test opens its own accounts and uses its own client id.
 - Inline test data per test. No shared fixtures.
 

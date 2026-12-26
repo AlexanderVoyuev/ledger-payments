@@ -37,6 +37,6 @@ the MVP: accounts list, account balance and posting history, and a form to send 
   enough for three screens. A data-fetching or form library needs a reason first.
 - In development the Vite dev server proxies `/api` to the gateway, so the backend needs no CORS configuration. A
   production build would be served behind the same origin.
-- The UI needs a way to get a JWT once the gateway validates tokens in week 2 (open: Keycloak in Docker Compose,
-  or a development token issuer).
+- The UI needs a way to get a JWT once the gateway validates tokens in week 2. Settled on 2026-12-26: Keycloak in
+  Docker Compose, not a development token issuer (`sign-in.md` Q1).
 - The UI adds time to the two-week plan; if the schedule slips, UI polish goes before any test.

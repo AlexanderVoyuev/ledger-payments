@@ -23,7 +23,7 @@ Work in progress. The core of the ledger is built and tested; sending a transfer
 | `transfers-service` | Skeleton. The behaviour is agreed in a spec, none of it is implemented. |
 | `api-gateway` | Routes `/api/v1/accounts/**` and `/api/v1/transfers/**`. No token checks or rate limits yet. |
 | `frontend` | Skeleton: an empty page with a header. |
-| Sign-in | No identity provider yet, so `ledger-service` starts only with its test setup (see [Run](#run)). |
+| Sign-in | Customers can register and sign in with Keycloak, and `ledger-service` accepts their tokens. The UI has no sign-in yet (see [Run](#run)). |
 
 Each feature starts as a spec with rules and examples, and its acceptance tests come from that spec:
 
@@ -36,6 +36,7 @@ Each feature starts as a spec with rules and examples, and its acceptance tests 
 | [Reverse a journal entry](docs/specs/reverse-journal-entry.md) | `ledger-service` | implemented |
 | [Publish journal entries](docs/specs/publish-journal-entries.md) | `ledger-service` | implemented |
 | [Send a transfer](docs/specs/send-transfer.md) | `transfers-service` | agreed, not implemented |
+| [Sign in](docs/specs/sign-in.md) | `api-gateway` | in progress: rules 1 and 2 of 7 |
 
 Next: the ledger's concurrency and property tests, then transfers with fee, idempotency and recovery after a timeout, then
 the UI.
@@ -69,25 +70,22 @@ The gateway never routes `/internal/**`; those endpoints are for other services 
 Requirements: Docker with Compose, and Node.js 24 or 26 for the UI. JDK 25 to work on the backend.
 
 ```sh
-docker compose up --build    # Postgres, Kafka and the services; the gateway is on http://localhost:8080
+docker compose up --build    # Postgres, Kafka, Keycloak and the services; the gateway is on http://localhost:8080
 
 cd frontend
 npm ci
 npm run dev                  # UI on http://localhost:5173, proxies /api to :8080
 ```
 
+Accounts, events and customers are kept when you stop and start it. `docker compose down -v` deletes them all.
+
 Health check of the gateway: `curl localhost:8080/actuator/health`.
 
-**Known gap:** `ledger-service` checks signed tokens, but no identity provider is configured yet, so it stops at startup under Compose and
-the accounts API does not answer. To start it with a test key and its own database:
+Customers register and sign in on Keycloak's own pages (http://localhost:8180), which return them to the UI. Two demo customers exist
+already: anna.demo@example.com and john.demo@example.com, both with the password `demo-password-for-local-use`.
 
-```sh
-cd backend
-./gradlew :ledger-service:bootTestRun    # on http://localhost:8081
-```
-
-The test key exists only inside that process, so requests from outside get 401. For now, the acceptance tests are the way to see the
-ledger work.
+**Known gap:** the UI does not send customers there yet, so there is no simple way to get a token by hand. For now, the acceptance tests
+are the way to see the ledger work; `SignInIT` registers, signs in and opens an account as a browser would.
 
 ## Test
 

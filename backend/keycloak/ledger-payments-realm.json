@@ -1,0 +1,98 @@
+{
+  "realm": "ledger-payments",
+  "enabled": true,
+  "registrationAllowed": true,
+  "registrationEmailAsUsername": true,
+  "editUsernameAllowed": true,
+  "passwordPolicy": "length(12)",
+  "clientScopes": [
+    {
+      "name": "basic",
+      "description": "Who is asking: the customer id. Without it a token is worth nothing to our services.",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "sub",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sub-mapper",
+          "config": {
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ledger:book",
+      "description": "Book and reverse in the ledger. Only for a service, never for a customer.",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      }
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "web-ui",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["http://localhost:5173/*"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "defaultClientScopes": ["basic"]
+    },
+    {
+      "clientId": "transfers-service",
+      "description": "Books with its fixed name, which is part of the ledger's key against double bookings: never the id that Keycloak generates (sign-in.md Q4).",
+      "secret": "transfers-service",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "defaultClientScopes": ["ledger:book"],
+      "protocolMappers": [
+        {
+          "name": "fixed name",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "claim.name": "sub",
+            "claim.value": "transfers-service",
+            "jsonType.label": "String",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "username": "anna.demo@example.com",
+      "email": "anna.demo@example.com",
+      "enabled": true,
+      "credentials": [{ "type": "password", "value": "demo-password-for-local-use" }]
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000002",
+      "username": "john.demo@example.com",
+      "email": "john.demo@example.com",
+      "enabled": true,
+      "credentials": [{ "type": "password", "value": "demo-password-for-local-use" }]
+    }
+  ],
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "config": {
+          "kc.user.profile.config": [
+            "{\"attributes\":[{\"name\":\"username\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]}},{\"name\":\"email\",\"required\":{\"roles\":[\"user\"]},\"validations\":{\"email\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]}}]}"
+          ]
+        }
+      }
+    ]
+  }
+}
