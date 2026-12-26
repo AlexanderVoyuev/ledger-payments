@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POSTING_BOOKED, version 1",
+  "description": "One posting of a journal entry that ledger-service booked. The message's key is the id of the posting's account, and its header event-id is the event's own id: the same event can arrive more than once. New optional fields, new kinds of booking and new kinds of account may appear without a new version: a consumer ignores a field it does not know, and accepts an event with a kind it does not know. Any other change is a new version, in a file of its own.",
+  "type": "object",
+  "properties": {
+    "type": {
+      "description": "What happened: a posting was booked. The type and the version together name the contract of the event.",
+      "const": "POSTING_BOOKED"
+    },
+    "version": {
+      "description": "The version of this format. It stays the same when an optional field or a new kind is added.",
+      "const": 1
+    },
+    "entryId": {
+      "description": "The journal entry this posting belongs to.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "postingsInEntry": {
+      "description": "How many postings the entry has. A consumer that has read this many different events of the entry has it completely: a repeat, which has the same event-id, does not count.",
+      "type": "integer",
+      "minimum": 2
+    },
+    "bookedAt": {
+      "description": "When the entry was booked, in UTC. The events of one account arrive in the order of its balance, which can differ from the order of these times.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "kind": {
+      "description": "Why the money moved: TRANSFER, FIRST_MONEY or REVERSAL. New kinds may appear without a new version, and a consumer must accept one it does not know: the money still moved.",
+      "type": "string"
+    },
+    "transferId": {
+      "description": "The transfer that was booked or reversed, as its service sent it. Left out when the booking belongs to no transfer.",
+      "type": "string"
+    },
+    "accountKind": {
+      "description": "What the account is for: CUSTOMER, FEE or SETTLEMENT. New kinds may appear without a new version, and a consumer must accept one it does not know: the amount and balance are read the same way.",
+      "type": "string"
+    },
+    "amountMinor": {
+      "description": "What moved, in minor units of the currency (5000 is 50.00 EUR): negative when it left the account, positive when it arrived.",
+      "type": "integer"
+    },
+    "currency": {
+      "description": "The ISO 4217 code of the amount and the balance.",
+      "type": "string",
+      "pattern": "^[A-Z]{3}$"
+    },
+    "balanceAfterMinor": {
+      "description": "The account's ledger balance right after this posting, in minor units of the currency.",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "type",
+    "version",
+    "entryId",
+    "postingsInEntry",
+    "bookedAt",
+    "kind",
+    "accountKind",
+    "amountMinor",
+    "currency",
+    "balanceAfterMinor"
+  ],
+  "if": {
+    "properties": {
+      "kind": {
+        "enum": ["TRANSFER", "REVERSAL"]
+      }
+    }
+  },
+  "then": {
+    "required": ["transferId"]
+  }
+}

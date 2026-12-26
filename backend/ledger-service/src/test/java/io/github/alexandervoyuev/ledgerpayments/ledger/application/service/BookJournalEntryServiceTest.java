@@ -43,7 +43,7 @@ class BookJournalEntryServiceTest {
 
 	private final InMemoryJournal journal = new InMemoryJournal();
 
-	private final BookJournalEntryService service = new BookJournalEntryService(journal,
+	private final BookJournalEntryService service = new BookJournalEntryService(journal, (entry, source, accounts) -> {},
 			Clock.fixed(BOOKED_AT, ZoneOffset.UTC));
 
 	@Test
@@ -80,7 +80,7 @@ class BookJournalEntryServiceTest {
 	void booksTheEntryAtTheTimeToTheMicrosecond() {
 		journal.holds(ANNA, new Money(5000, Currency.EUR));
 		journal.holds(JOHN, new Money(0, Currency.EUR));
-		BookJournalEntryService nanosecondClock = new BookJournalEntryService(journal,
+		BookJournalEntryService nanosecondClock = new BookJournalEntryService(journal, (entry, source, accounts) -> {},
 				Clock.fixed(Instant.parse("2026-12-22T10:15:30.123456789Z"), ZoneOffset.UTC));
 
 		BookedEntry booked = nanosecondClock

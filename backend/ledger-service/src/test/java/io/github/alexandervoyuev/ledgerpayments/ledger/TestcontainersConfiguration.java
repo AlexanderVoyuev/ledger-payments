@@ -16,10 +16,17 @@ import org.testcontainers.utility.DockerImageName;
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {
 
+	/**
+	 * Podman closes a connection that was idle between two containers, and the next start then fails before it reaches
+	 * Podman. A second attempt opens a new connection.
+	 */
+	static final int START_ATTEMPTS = 3;
+
 	@Bean
 	@ServiceConnection(type = FlywayConnectionDetails.class)
 	PostgreSQLContainer postgresContainer() {
-		return new PostgreSQLContainer(DockerImageName.parse("postgres:18")).withInitScript("ledger-app-role.sql");
+		return new PostgreSQLContainer(DockerImageName.parse("postgres:18")).withInitScript("ledger-app-role.sql")
+			.withStartupAttempts(START_ATTEMPTS);
 	}
 
 	/** Dynamic test properties, so {@code @DataJpaTest} keeps this database instead of looking for an embedded one. */

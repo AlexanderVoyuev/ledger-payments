@@ -17,7 +17,7 @@ paths:
 - A JPA entity never writes a balance column.
 - A booking is one transaction, in this order: claim the caller's request id with `INSERT INTO journal_entry … ON CONFLICT DO NOTHING`
   (ADR 9), lock the accounts with `SELECT … FOR UPDATE` **in sorted account-id order**, check the balance, write the postings (with
-  `balance_after_minor`), the cached balances and the outbox row.
+  `balance_after_minor`), the cached balances and the outbox rows, one per posting.
 - Sorted account-id order is PostgreSQL's order of the `uuid` type, which is the order of the id's text. Never sort ids with
   `UUID.compareTo`: it compares signed numbers, so two pieces of code could lock in different orders and deadlock.
 - A read before a lock must not leave a managed entity behind: an adapter detaches what it maps, so the locked read sees committed state.
@@ -39,6 +39,9 @@ paths:
   `book-journal-entry.md` Q6 decided, ADR 8), the `CHECK` that a closed account holds no money, the `CHECK` that only a closed account has a
   closing time, the foreign key that keeps a posting in its account's currency (`posting_in_account_currency`), the unique source id on
   `journal_entry` (`journal_entry_one_per_request`), the order of postings: `posting.seq` generated always and unique
-  (`posting_seq_unique`), with its sequence's cache of 1 (ADR 10).
+  (`posting_seq_unique`), with its sequence's cache of 1 (ADR 10), and the same for
+  `outbox_event.seq`, whose rows the service may mark as published but never change, the trigger that
+  refuses to delete an unpublished event (`outbox_event_only_published_deleted`), and the TCP settings on the database (keepalive and
+  `tcp_user_timeout`), which free the locks of a host that disappeared (ADR 11).
 
 Tests: `@DataJpaTest` on PostgreSQL through Testcontainers, never H2. See `test-rules.md`.
