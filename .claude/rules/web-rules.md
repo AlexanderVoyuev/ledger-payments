@@ -52,14 +52,15 @@ paths:
 ## Security
 
 JWT resource server with scopes `accounts:read`, `accounts:write`, `transfers:read`, `transfers:write`, `ledger:book`, `ledger:admin`. A
-customer sees and moves only their own money. Reversing a transfer needs `ledger:admin` at `transfers-service`, which then
-reverses the booking at `ledger-service` with its own identity and `ledger:book` (`reverse-journal-entry.md` Q10). Services forward the user's JWT, with one exception: a booking
-is made with the calling service's own identity and the `ledger:book` scope, on `/internal/**` only, because the recovery job retries it
-without a user (`book-journal-entry.md` Q11). The caller still checks that the customer owns the account they send from. Funding from
-SETTLEMENT needs `ledger:admin` (Q12).
+customer sees and moves only their own money. Reversing a transfer needs `ledger:admin` at `transfers-service`, which then reverses the
+booking at `ledger-service` with its own identity and `ledger:book` (`reverse-journal-entry.md` Q10). Services forward the user's JWT, with
+one exception: a booking is made with the calling service's own identity and the `ledger:book` scope, on `/internal/**` only, because the
+recovery job retries it without a user (`book-journal-entry.md` Q11). The caller still checks that the customer owns the account they send
+from. Funding from SETTLEMENT needs `ledger:admin` (Q12). A sign-in with `ledger:admin` and any customer scope may do neither: it is
+misconfigured (`sign-in.md` Q14).
 
-The gateway and every service each check that a token is genuine, current and ours; only the service checks scopes and the owner
-(`sign-in.md` Q6). A service's token names it by a fixed name such as `transfers-service`, never by a generated id: that name is part of
-the key that stops a double booking (Q4).
+The gateway and every service each check that a token is genuine, current and ours (its `aud` names `ledger-payments`); only the service
+checks scopes and the owner (`sign-in.md` Q6). A service's token names it by a fixed name such as `transfers-service`, never by a generated
+id: that name is part of the key that stops a double booking (Q4).
 
 Tests: `@WebMvcTest` for one controller. See `test-rules.md`.

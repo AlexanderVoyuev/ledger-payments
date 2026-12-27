@@ -181,6 +181,8 @@ long as the entry exists.
   booking command, with the admin permission. It is reachable only from the internal network: a test, a demo script or an operator. Every
   money test and demo goes through a real booking, and nothing new is public. Rejected: a public "deposit" (a new public endpoint and its
   own story), and putting money in through the database.
+- Note from `sign-in.md` (Q14, 2026-12-27): a sign-in with the officer's permission and any permission of a customer is refused here as
+  "missing permission", and nothing is booked.
 - Decided (Q13, 2026-12-21): a bank officer books only between SETTLEMENT and a customer account, so they can fund an account or take money
   back, but never move it between customers. Moving money between customers is a transfer, and a correction is a reversal.
 - Decided (Q15, 2026-12-21): an officer's entry that is not between SETTLEMENT and a customer account is refused as "missing permission"

@@ -24,7 +24,7 @@ nobody else can.
 - Open questions in CLAUDE.md: this story touches none of them. It settles the one that ADR 2 leaves open, where the UI's token comes from
   (Q1).
 - Notes from earlier specs that this story picks up: opening an account needs the permission to change accounts (`open-account.md` Rule 3,
-  from `close-account.md` Q9), which is not implemented yet.
+  from `close-account.md` Q9). It is Rule 5 here.
 
 ## Rule 1: Must let a customer register and sign in with an email, without our services seeing the password
 
@@ -50,10 +50,10 @@ nobody else can.
   the MVP, so length is what protects it. Rejected: no rule, which accepts "1", and a shorter password that must mix digits and symbols,
   which people answer with "Password1!".
 
-## Rule 2: Must know each customer and each service by an id that never changes
+## Rule 2: Must know each customer, bank officer and service by an id that never changes
 
-The ledger keeps these ids: an account belongs to a customer id, and a booking is unique by the id of the service that asked for it, the
-transfer and the kind of booking (`book-journal-entry.md` Q9).
+The ledger keeps these ids: an account belongs to a customer id, and a booking is unique by the id of the service or bank officer that asked
+for it, the id of their request (for a service, the transfer) and the kind of booking (`book-journal-entry.md` Q9).
 
 | What changes | Outcome |
 |---|---|
@@ -61,6 +61,7 @@ transfer and the kind of booking (`book-journal-entry.md` Q9).
 | Anna changes her password | the same customer |
 | `transfers-service` gets a new password of its own | the same service; T1 sent again gets the booking it already has |
 | the identity provider is set up again from nothing | `transfers-service` is still the same service; T1 sent again gets the booking it already has |
+| the same, and a bank officer sends Anna's first money again | still the same officer; it gets the booking it already has, and Anna has 100.00 EUR, not 200.00 EUR |
 
 - T1 is Anna −50.50, John +50.00, FEE +0.50. If the service's id changed, the ledger would take a retry of T1 for a new booking, and Anna
   would pay twice.
@@ -72,8 +73,9 @@ transfer and the kind of booking (`book-journal-entry.md` Q9).
   booking.
 - Decided (Q5, 2026-12-26): a local identity provider keeps its data across normal restarts. When it is set up again from nothing, the
   prepared demo customers keep their fixed ids; those who registered themselves are lost, and their accounts stay without an owner who can
-  sign in. The demo customers are anna.demo@example.com and john.demo@example.com, with a password for local use only. Rejected: keeping
-  nothing across restarts, because Anna would lose her accounts whenever Docker Compose is recreated.
+  sign in. The demo customers are anna.demo@example.com and john.demo@example.com, and the demo bank officer is officer.demo@example.com
+  (added 2026-12-27, with a fixed id as well), all with a password for local use only. Rejected: keeping nothing across restarts, because
+  Anna would lose her accounts whenever Docker Compose is recreated.
 
 ## Rule 3: Must stop a request without a valid sign-in at the gateway
 
@@ -87,6 +89,8 @@ transfer and the kind of booking (`book-journal-entry.md` Q9).
 
 - The refusal looks the same as the one from `ledger-service`, and does not say which check failed.
 - Example: The one where the identity provider starts to sign with a new key. Anna's new token is accepted, and nobody restarts anything.
+- Example: The one where a token meant for another application reaches `ledger-service` directly, past the gateway. It is refused as not
+  signed in there too.
 - Counter-example: The one where the operator asks the gateway whether it is running. It answers without a sign-in, and tells nothing about
   customers.
 - Counter-example: The one where someone asks the gateway for an internal command, with or without a valid sign-in. There is no such
@@ -95,6 +99,9 @@ transfer and the kind of booking (`book-journal-entry.md` Q9).
   permission and the owner, so a request that gets past the gateway still meets a closed door. The design doc called the gateway "one place
   for JWT checks"; this spec replaces that. Rejected: only the gateway checks, because anyone inside the network could then act as Anna and
   existing checks would be removed, and permission checks in the gateway, because each rule would then live in two places.
+- Decided (Q13, 2026-12-26): when the bank withdraws a signing key, for example because it was stolen, the gateway and the services may
+  still accept tokens signed with it for a while, because they remember the identity provider's keys. A known limit of the MVP: to end it at
+  once, the operator restarts them. Rejected: asking the identity provider for its keys on every request, which breaks Rule 7.
 
 ## Rule 4: Must decide who is asking from the sign-in alone
 
@@ -120,14 +127,21 @@ transfer and the kind of booking (`book-journal-entry.md` Q9).
 | `transfers-service`, as itself | to open an account | refused; no account is created |
 | Anna | to book in the ledger, from inside the network | refused: "missing permission"; nothing booked |
 
+- Example: The one where the bank gives Anna's own sign-in the officer's role by mistake. She cannot put the first money on her account:
+  refused as "missing permission", and nothing is booked. She still sees her account.
 - Counter-example: The one where a bank officer is also a customer. They have two sign-ins, and see their own account only with the
   customer's.
 - Decided (Q7, 2026-12-26): reading an account and its balance needs the permission to read accounts, as the posting history does
-  (`posting-history.md` Rule 3). Until this is built, any customer sign-in can read its own account. Rejected: showing the balance to
-  whoever is signed in, which makes the account and its history follow different rules.
+  (`posting-history.md` Rule 3). Rejected: showing the balance to whoever is signed in, which makes the account and its history follow
+  different rules.
 - Decided (Q8, 2026-12-26): the MVP offers no read-only sign-in: every customer sign-in has all four permissions of a customer. The checks
   stay, and the tests keep covering them. Rejected: letting Anna choose one, for example for a statement viewer, because no MVP screen
   needs it.
+- Decided (Q14, 2026-12-27): a sign-in with the officer's permission and any permission of a customer is misconfigured, and does nothing as
+  an officer. What it may do as a customer stays, because that touches only their own money. It follows `book-journal-entry.md` Q17, where a
+  sign-in is never both a service and an officer. Asking for a reversal must follow it too, once `transfers-service` is built. Rejected:
+  trusting the setup alone, where one wrong click lets a customer put money on their own account, and refusing the sign-in everywhere, which
+  locks a customer out of their account because of the bank's mistake.
 
 ## Rule 6: Must end a sign-in after a limited time
 

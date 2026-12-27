@@ -75,16 +75,28 @@ public class KeycloakTestcontainersConfiguration {
 			asAdmin("POST", "/ledger-payments/clients/" + idOf(service) + "/client-secret", "");
 		}
 
-		/** Adds an identity that signs in by itself and has just this permission. */
-		public void addIdentity(String name, String secret, String permission) {
-			if (asAdmin("GET", "/ledger-payments/client-scopes", "").valueStream()
-				.noneMatch(scope -> scope.required("name").asString().equals(permission))) {
-				asAdmin("POST", "/ledger-payments/client-scopes", JSON.writeValueAsString(Map.of("name", permission,
-						"protocol", "openid-connect", "attributes", Map.of("include.in.token.scope", "true"))));
-			}
-			asAdmin("POST", "/ledger-payments/clients",
-					JSON.writeValueAsString(Map.of("clientId", name, "secret", secret, "serviceAccountsEnabled", true,
-							"standardFlowEnabled", false, "defaultClientScopes", List.of("basic", permission))));
+		/** The person keeps the roles they have. */
+		public void giveOfficersRoleTo(String email) {
+			String person = asAdmin("GET", "/ledger-payments/users?exact=true&email=" + email, "").required(0)
+				.required("id").asString();
+			JsonNode role = asAdmin("GET", "/ledger-payments/roles/bank-officer", "");
+			asAdmin("POST", "/ledger-payments/users/" + person + "/role-mappings/realm",
+					JSON.writeValueAsString(List.of(role)));
+		}
+
+		/** Another application whose users sign in here too. Its tokens also say who is asking. */
+		public void addApplication(String name, String address) {
+			addApplication(name, address, List.of("basic"));
+		}
+
+		/** An application of the bank whose customers sign in to read their accounts and nothing else. */
+		public void addReadOnlyApplication(String name, String address) {
+			addApplication(name, address, List.of("basic", "our-api", "accounts:read"));
+		}
+
+		private void addApplication(String name, String address, List<String> scopes) {
+			asAdmin("POST", "/ledger-payments/clients", JSON.writeValueAsString(Map.of("clientId", name, "publicClient",
+					true, "redirectUris", List.of(address), "defaultClientScopes", scopes)));
 		}
 
 		/** Everything is lost: customers, keys and generated ids. Only what the setup file says comes back. */

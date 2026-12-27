@@ -5,6 +5,36 @@
   "registrationEmailAsUsername": true,
   "editUsernameAllowed": true,
   "passwordPolicy": "length(12)",
+  "roles": {
+    "realm": [
+      {
+        "name": "customer",
+        "description": "Everyone who registers."
+      },
+      {
+        "name": "bank-officer",
+        "description": "Set up by the bank. Must not have the role customer as well, which Keycloak gives to everyone who is added: the ledger then refuses the first money (sign-in.md Q14)."
+      },
+      {
+        "name": "default-roles-ledger-payments",
+        "description": "What someone who registers gets.",
+        "composite": true,
+        "composites": {
+          "realm": ["customer"]
+        }
+      }
+    ]
+  },
+  "defaultRole": {
+    "name": "default-roles-ledger-payments"
+  },
+  "scopeMappings": [
+    { "clientScope": "accounts:read", "roles": ["customer"] },
+    { "clientScope": "accounts:write", "roles": ["customer"] },
+    { "clientScope": "transfers:read", "roles": ["customer"] },
+    { "clientScope": "transfers:write", "roles": ["customer"] },
+    { "clientScope": "ledger:admin", "roles": ["bank-officer"] }
+  ],
   "clientScopes": [
     {
       "name": "basic",
@@ -25,8 +55,67 @@
       ]
     },
     {
+      "name": "our-api",
+      "description": "Whom the token is for: the gateway and our services. They refuse a token without it.",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "ledger-payments",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
       "name": "ledger:book",
       "description": "Book and reverse in the ledger. Only for a service, never for a customer.",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      }
+    },
+    {
+      "name": "ledger:admin",
+      "description": "Book the first money and ask for a reversal. Only for a bank officer.",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      }
+    },
+    {
+      "name": "accounts:read",
+      "description": "Read their own accounts. For customers.",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      }
+    },
+    {
+      "name": "accounts:write",
+      "description": "Open and close their own accounts. For customers.",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      }
+    },
+    {
+      "name": "transfers:read",
+      "description": "Read their own transfers. For customers.",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      }
+    },
+    {
+      "name": "transfers:write",
+      "description": "Send their own transfers. For customers.",
       "protocol": "openid-connect",
       "attributes": {
         "include.in.token.scope": "true"
@@ -36,6 +125,7 @@
   "clients": [
     {
       "clientId": "web-ui",
+      "description": "Customers and bank officers sign in here. Each gets only the permissions that scopeMappings allows for their role.",
       "publicClient": true,
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
@@ -43,7 +133,15 @@
       "attributes": {
         "pkce.code.challenge.method": "S256"
       },
-      "defaultClientScopes": ["basic"]
+      "defaultClientScopes": [
+        "basic",
+        "our-api",
+        "accounts:read",
+        "accounts:write",
+        "transfers:read",
+        "transfers:write",
+        "ledger:admin"
+      ]
     },
     {
       "clientId": "transfers-service",
@@ -51,7 +149,7 @@
       "secret": "transfers-service",
       "serviceAccountsEnabled": true,
       "standardFlowEnabled": false,
-      "defaultClientScopes": ["ledger:book"],
+      "defaultClientScopes": ["our-api", "ledger:book"],
       "protocolMappers": [
         {
           "name": "fixed name",
@@ -73,6 +171,7 @@
       "username": "anna.demo@example.com",
       "email": "anna.demo@example.com",
       "enabled": true,
+      "realmRoles": ["customer"],
       "credentials": [{ "type": "password", "value": "demo-password-for-local-use" }]
     },
     {
@@ -80,6 +179,15 @@
       "username": "john.demo@example.com",
       "email": "john.demo@example.com",
       "enabled": true,
+      "realmRoles": ["customer"],
+      "credentials": [{ "type": "password", "value": "demo-password-for-local-use" }]
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000003",
+      "username": "officer.demo@example.com",
+      "email": "officer.demo@example.com",
+      "enabled": true,
+      "realmRoles": ["bank-officer"],
       "credentials": [{ "type": "password", "value": "demo-password-for-local-use" }]
     }
   ],

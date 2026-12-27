@@ -20,6 +20,7 @@ import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import io.github.alexandervoyuev.ledgerpayments.ledger.KafkaTestcontainersConfiguration;
 import io.github.alexandervoyuev.ledgerpayments.ledger.KeycloakTestcontainersConfiguration;
@@ -64,8 +65,11 @@ class SignInIT {
 
     private static final String PASSWORD = "correct-horse-battery-1";
 
-    /** Of the customers that the setup prepares. */
+    /** Of the customers and the officer that the setup prepares. */
     private static final String DEMO_PASSWORD = "demo-password-for-local-use";
+
+    /** The bank officer that the setup prepares. */
+    private static final String OFFICER = "officer.demo@example.com";
 
     private static final String TRANSFERS_SERVICE = "transfers-service";
 
@@ -163,36 +167,40 @@ class SignInIT {
     }
 
     @Nested
-    @DisplayName("Rule 2: Must know each customer and each service by an id that never changes")
+    @DisplayName("Rule 2: Must know each customer, bank officer and service by an id that never changes")
     class Rule2 {
 
         // T1 is Anna −50.50, John +50.00, FEE +0.50. After a setup from nothing nobody who registered can sign in (Q5), so FEE
         // tells whether T1 was booked twice.
         @ParameterizedTest(name = "{0}: {1}")
         @CsvSource(delimiter = '|', textBlock = """
-                # what changes                                     | outcome
-                Anna changes her email                             | the same customer; she still sees her account with 100.00 EUR
-                Anna changes her password                          | the same customer
-                `transfers-service` gets a new password of its own | the same service; T1 sent again gets the booking it already has
-                the identity provider is set up again from nothing | `transfers-service` is still the same service; T1 sent again gets the booking it already has
+                # what changes                                              | outcome
+                Anna changes her email                                      | the same customer; she still sees her account with 100.00 EUR
+                Anna changes her password                                   | the same customer
+                `transfers-service` gets a new password of its own          | the same service; T1 sent again gets the booking it already has
+                the identity provider is set up again from nothing          | `transfers-service` is still the same service; T1 sent again gets the booking it already has
+                the same, and a bank officer sends Anna's first money again | still the same officer; it gets the booking it already has, and Anna has 100.00 EUR, not 200.00 EUR
                 """)
         void keepsTheIdWhateverElseChanges(String change, String outcome) {
-            String email = newEmail("anna");
-            String anna = openFundedAccount(email);
             switch (change) {
                 case "Anna changes her email" -> {
+                    String email = newEmail("anna");
+                    String anna = openFundedAccount(email);
                     String newEmail = newEmail("anna-new");
                     changeEmail(email, newEmail);
                     assertThat(balance(tokenFor(signIn(newEmail, PASSWORD, "openid")), anna)).isEqualTo(10000L);
                 }
                 case "Anna changes her password" -> {
+                    String email = newEmail("anna");
+                    String anna = openFundedAccount(email);
                     changePassword(email, "another-horse-battery-2");
                     assertThat(balance(tokenFor(signIn(email, "another-horse-battery-2", "openid")), anna)).isEqualTo(10000L);
                 }
                 case "`transfers-service` gets a new password of its own" ->
-                    getsTheSameBookingAfter(() -> keycloak.giveNewSecretTo(TRANSFERS_SERVICE), anna);
+                    getsTheSameBookingAfter(() -> keycloak.giveNewSecretTo(TRANSFERS_SERVICE));
                 case "the identity provider is set up again from nothing" ->
-                    getsTheSameBookingAfter(keycloak::setUpAgainFromNothing, anna);
+                    getsTheSameBookingAfter(keycloak::setUpAgainFromNothing);
+                case "the same, and a bank officer sends Anna's first money again" -> getsTheFirstMoneyOnce();
                 default -> throw new IllegalArgumentException(change);
             }
         }
@@ -225,7 +233,8 @@ class SignInIT {
         }
 
         /** T1 is booked before the change and sent again after it: the same entry, and FEE got its 0.50 EUR once. */
-        private void getsTheSameBookingAfter(Runnable change, String anna) {
+        private void getsTheSameBookingAfter(Runnable change) {
+            String anna = openFundedAccount(newEmail("anna"));
             String johnsEmail = newEmail("john");
             register(johnsEmail);
             String john = openEurAccount(tokenFor(signIn(johnsEmail, PASSWORD, "openid"))).required("id").asString();
@@ -252,13 +261,26 @@ class SignInIT {
             assertThat(internalBalance(fee) - feeBefore).isEqualTo(50L);
         }
 
-        private void assertPosting(MvcTestResult entry, String accountId, long amountMinor, long balanceAfterMinor) {
-            JsonNode posting = body(entry).required("postings").valueStream()
-                    .filter(candidate -> candidate.required("accountId").asString().equals(accountId))
-                    .findFirst().orElseThrow();
-            assertThat(posting.required("amountMinor").longValue()).isEqualTo(amountMinor);
-            assertThat(posting.required("currency").asString()).isEqualTo("EUR");
-            assertThat(posting.required("balanceAfterMinor").longValue()).isEqualTo(balanceAfterMinor);
+        /** For the demo customer Anna, who can still sign in after a setup from nothing (Q5) and see what she has. */
+        private void getsTheFirstMoneyOnce() {
+            String annasEmail = "anna.demo@example.com";
+            String anna = openEurAccount(tokenFor(signIn(annasEmail, DEMO_PASSWORD, "openid"))).required("id").asString();
+            String settlement = internalAccount("SETTLEMENT");
+            long settlementBefore = internalBalance(settlement);
+            String requestId = UUID.randomUUID().toString();
+            MvcTestResult first = book(officerToken(), requestId, firstMoney(settlement, anna));
+            assertThat(first).hasStatus(201);
+            assertThat(body(first).required("postings")).hasSize(2);
+            assertPosting(first, settlement, -10000L, settlementBefore - 10000L);
+            assertPosting(first, anna, 10000L, 10000L);
+
+            keycloak.setUpAgainFromNothing();
+
+            MvcTestResult again = book(officerToken(), requestId, firstMoney(settlement, anna));
+            assertThat(again).hasStatus(201).hasHeader("Idempotent-Replayed", "true");
+            assertThat(body(again)).isEqualTo(body(first));
+            assertThat(balance(tokenFor(signIn(annasEmail, DEMO_PASSWORD, "openid")), anna)).isEqualTo(10000L);
+            assertThat(internalBalance(settlement) - settlementBefore).isEqualTo(-10000L);
         }
 
         private void changeEmail(String email, String newEmail) {
@@ -275,7 +297,7 @@ class SignInIT {
         /** The identity provider's own page for a change, which a customer reaches by signing in. */
         private Page changeOnItsPage(String action, String email, String field, Map<String, String> values) {
             Browser browser = new Browser();
-            URI address = UriComponentsBuilder.fromUri(signInAddress("openid", "login")).queryParam("kc_action", action)
+            URI address = UriComponentsBuilder.fromUri(signInAddress(WEB_UI, "openid", "login")).queryParam("kc_action", action)
                     .build(true).toUri();
             Page form = browser.submit(browser.open(address), Map.of("username", email, "password", PASSWORD));
             assertThat(form.text()).as("the page for the change").contains(field);
@@ -284,22 +306,284 @@ class SignInIT {
 
     }
 
+    /** The gateway's part of this rule is tested in {@code api-gateway}. */
+    @Nested
+    @DisplayName("Rule 3: Must stop a request without a valid sign-in at the gateway")
+    class Rule3 {
+
+        // Anna signs in to both, so the tokens differ only in the application they are meant for.
+        @Test
+        @DisplayName("The one where a token meant for another application reaches `ledger-service` directly, past the gateway. It is "
+                + "refused as not signed in there too.")
+        void refusesATokenMeantForAnotherApplication() {
+            String anna = newEmail("anna");
+            register(anna);
+            String account = openEurAccount(tokenFor(signIn(anna, PASSWORD, "openid"))).required("id").asString();
+            String application = "another-application-" + UUID.randomUUID();
+            keycloak.addApplication(application, WEB_UI_ADDRESS);
+
+            String token = tokenFor(application, signIn(application, anna, PASSWORD, "openid"));
+
+            MvcTestResult refused = requestAccount(token, account);
+            assertThat(refused).hasStatus(401);
+            assertThat(body(refused).path("code").asString()).isEqualTo("UNAUTHENTICATED");
+        }
+
+    }
+
+    /** The gateway's part of this rule is tested in {@code api-gateway}. */
+    @Nested
+    @DisplayName("Rule 4: Must decide who is asking from the sign-in alone")
+    class Rule4 {
+
+        // No request has a place for a customer id, so John tries the usual ones: the address and a header.
+        @Test
+        @DisplayName("Counter-example: The one where John is signed in and adds Anna's customer id to his request. It is ignored: he "
+                + "is John, and Anna's account is \"account not found\".")
+        void ignoresACustomerIdInTheRequest() {
+            String annasEmail = newEmail("anna");
+            String annasAccount = openFundedAccount(annasEmail);
+            String annasId = customerId(tokenFor(signIn(annasEmail, PASSWORD, "openid")));
+            String johnsEmail = newEmail("john");
+            register(johnsEmail);
+            String john = tokenFor(signIn(johnsEmail, PASSWORD, "openid"));
+            String johnsAccount = openEurAccount(john).required("id").asString();
+
+            MvcTestResult annas = requestAccountAs(annasId, john, annasAccount);
+            MvcTestResult johns = requestAccountAs(annasId, john, johnsAccount);
+
+            assertThat(annas).hasStatus(404);
+            assertThat(body(annas).path("code").asString()).isEqualTo("ACCOUNT_NOT_FOUND");
+            assertThat(johns).hasStatus(200);
+            assertThat(body(johns).required("id").asString()).isEqualTo(johnsAccount);
+        }
+
+        private MvcTestResult requestAccountAs(String customerId, String token, String accountId) {
+            return mvc.get().uri("/api/v1/accounts/{id}?customerId={customerId}", accountId, customerId)
+                    .header("X-Customer-Id", customerId)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                    .exchange();
+        }
+
+        private String customerId(String token) {
+            return json.readTree(Base64.getUrlDecoder().decode(token.split("\\.")[1])).required("sub").asString();
+        }
+
+    }
+
+    @Nested
+    @DisplayName("Rule 5: Must give each kind of identity only its own permissions")
+    class Rule5 {
+
+        // Transfers are sent and reversed at transfers-service, which is not built yet, so for them only the permission is checked.
+        @ParameterizedTest(name = "{0}: {1}")
+        @CsvSource(delimiter = '|', textBlock = """
+                # identity          | may
+                customer            | read and change their own accounts, read and send their own transfers
+                bank officer        | book the first money, and ask for a reversal
+                `transfers-service` | book and reverse in the ledger
+                """)
+        void hasItsOwnPermissionsAndNoOthers(String identity, String may) {
+            switch (identity) {
+                case "customer" -> readsAndChangesTheirOwnAccounts();
+                case "bank officer" -> booksTheFirstMoney();
+                case "`transfers-service`" -> booksAndReverses();
+                default -> throw new IllegalArgumentException(identity);
+            }
+        }
+
+        @ParameterizedTest(name = "{0}, {1}: {2}")
+        @CsvSource(delimiter = '|', quoteCharacter = '\'', textBlock = """
+                # who asks                                | for what                                       | outcome
+                Anna                                      | to open an account                             | opened
+                Anna, signed in with read-only permission | to open an account                             | refused: "missing permission"; no account is created
+                a bank officer                            | to open an account                             | refused: "missing permission"; no account is created
+                `transfers-service`, as itself            | to open an account                             | refused; no account is created
+                Anna                                      | to book in the ledger, from inside the network | refused: "missing permission"; nothing booked
+                """)
+        void refusesWhatIsNotTheirs(String who, String what, String outcome) {
+            String key = UUID.randomUUID().toString();
+            switch (who + ", " + what) {
+                case "Anna, to open an account" -> assertThat(requestEurAccount(customerToken("anna"), key)).hasStatus(201);
+                case "Anna, signed in with read-only permission, to open an account" -> refusesAReadOnlySignInToOpenAnAccount(key);
+                case "a bank officer, to open an account" ->
+                    assertRefused(requestEurAccount(officerToken(), key), 403, "MISSING_PERMISSION");
+                // It is not a customer at all: its token names a service.
+                case "`transfers-service`, as itself, to open an account" ->
+                    assertRefused(requestEurAccount(transfersServiceToken(), key), 401, "UNAUTHENTICATED");
+                case "Anna, to book in the ledger, from inside the network" -> refusesACustomerWhoBooks(key);
+                default -> throw new IllegalArgumentException(who + ", " + what);
+            }
+        }
+
+        @Test
+        @DisplayName("The one where the bank gives Anna's own sign-in the officer's role by mistake. She cannot put the first money on "
+                + "her account: refused as \"missing permission\", and nothing is booked. She still sees her account.")
+        void refusesFirstMoneyFromACustomerWithTheOfficersRole() {
+            String email = newEmail("anna");
+            register(email);
+            keycloak.giveOfficersRoleTo(email);
+            String anna = tokenFor(signIn(email, PASSWORD, "openid"));
+            assertThat(permissions(anna)).contains("ledger:admin", "accounts:write");
+            String account = openEurAccount(anna).required("id").asString();
+            String settlement = internalAccount("SETTLEMENT");
+            long settlementBefore = internalBalance(settlement);
+
+            assertRefused(book(anna, UUID.randomUUID().toString(), firstMoney(settlement, account)), 403, "MISSING_PERMISSION");
+
+            assertThat(balance(anna, account)).isEqualTo(0L);
+            assertThat(internalBalance(settlement) - settlementBefore).isEqualTo(0L);
+        }
+
+        // The officer's sign-in has no permission to read accounts (Q7), so it does not matter whose account it is.
+        @Test
+        @DisplayName("Counter-example: The one where a bank officer is also a customer. They have two sign-ins, and see their own "
+                + "account only with the customer's.")
+        void showsAnOfficersOwnAccountOnlyToTheCustomer() {
+            String asCustomer = customerToken("officer-as-customer");
+            String account = openEurAccount(asCustomer).required("id").asString();
+
+            assertRefused(requestAccount(officerToken(), account), 403, "MISSING_PERMISSION");
+            assertThat(balance(asCustomer, account)).isEqualTo(0L);
+        }
+
+        private void readsAndChangesTheirOwnAccounts() {
+            String customer = customerToken("anna");
+            assertThat(permissions(customer)).containsExactlyInAnyOrder("accounts:read", "accounts:write",
+                    "transfers:read", "transfers:write");
+            String account = openEurAccount(customer).required("id").asString();
+            MvcTestResult history = mvc.get().uri("/api/v1/accounts/{id}/postings", account)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + customer).exchange();
+            assertThat(history).hasStatus(200);
+            assertThat(body(history).required("items")).isEmpty();
+            MvcTestResult closed = mvc.post().uri("/api/v1/accounts/{id}/close", account)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + customer)
+                    .header("Idempotency-Key", UUID.randomUUID().toString()).exchange();
+            assertThat(closed).hasStatus(200);
+            assertThat(body(closed).required("status").asString()).isEqualTo("CLOSED");
+        }
+
+        private void booksTheFirstMoney() {
+            String officer = officerToken();
+            assertThat(permissions(officer)).containsExactly("ledger:admin");
+            String customer = customerToken("anna");
+            String account = openEurAccount(customer).required("id").asString();
+            String settlement = internalAccount("SETTLEMENT");
+            long settlementBefore = internalBalance(settlement);
+
+            MvcTestResult entry = book(officer, UUID.randomUUID().toString(), firstMoney(settlement, account));
+
+            assertThat(entry).hasStatus(201);
+            assertThat(body(entry).required("postings")).hasSize(2);
+            assertPosting(entry, settlement, -10000L, settlementBefore - 10000L);
+            assertPosting(entry, account, 10000L, 10000L);
+            assertThat(balance(customer, account)).isEqualTo(10000L);
+        }
+
+        private void booksAndReverses() {
+            String service = transfersServiceToken();
+            assertThat(permissions(service)).containsExactly("ledger:book");
+            String annas = openFundedAccount(newEmail("anna"));
+            String johns = openEurAccount(customerToken("john")).required("id").asString();
+            String fee = internalAccount("FEE");
+            long feeBefore = internalBalance(fee);
+            String transferId = UUID.randomUUID().toString();
+
+            MvcTestResult booking = book(service, transferId, transfer(annas, johns, fee));
+            MvcTestResult reversal = mvc.post().uri("/internal/reversals")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + service)
+                    .header("Idempotency-Key", transferId).exchange();
+
+            assertThat(booking).hasStatus(201);
+            assertThat(body(booking).required("postings")).hasSize(3);
+            assertPosting(booking, annas, -5050L, 4950L);
+            assertPosting(booking, johns, 5000L, 5000L);
+            assertPosting(booking, fee, 50L, feeBefore + 50L);
+            assertThat(reversal).hasStatus(201);
+            assertThat(body(reversal).required("postings")).hasSize(3);
+            assertPosting(reversal, annas, 5050L, 10000L);
+            assertPosting(reversal, johns, -5000L, 0L);
+            assertPosting(reversal, fee, -50L, feeBefore);
+        }
+
+        private void refusesAReadOnlySignInToOpenAnAccount(String key) {
+            String email = newEmail("anna");
+            register(email);
+            String viewer = "statement-viewer-" + UUID.randomUUID();
+            keycloak.addReadOnlyApplication(viewer, WEB_UI_ADDRESS);
+            String readOnly = tokenFor(viewer, signIn(viewer, email, PASSWORD, "openid"));
+            assertThat(permissions(readOnly)).containsExactly("accounts:read");
+
+            assertRefused(requestEurAccount(readOnly, key), 403, "MISSING_PERMISSION");
+
+            // The same request with all her permissions is not a repeat, so the refused one created nothing.
+            MvcTestResult opened = requestEurAccount(tokenFor(signIn(email, PASSWORD, "openid")), key);
+            assertThat(opened).hasStatus(201).doesNotContainHeader("Idempotent-Replayed");
+        }
+
+        private void refusesACustomerWhoBooks(String key) {
+            String email = newEmail("anna");
+            String annas = openFundedAccount(email);
+            String anna = tokenFor(signIn(email, PASSWORD, "openid"));
+            String john = customerToken("john");
+            String johns = openEurAccount(john).required("id").asString();
+            String fee = internalAccount("FEE");
+            long feeBefore = internalBalance(fee);
+            assertThat(permissionsWhenAskingFor("ledger:book", email)).doesNotContain("ledger:book");
+
+            assertRefused(book(anna, key, transfer(annas, johns, fee)), 403, "MISSING_PERMISSION");
+
+            assertThat(balance(anna, annas)).isEqualTo(10000L);
+            assertThat(balance(john, johns)).isEqualTo(0L);
+            assertThat(internalBalance(fee) - feeBefore).isEqualTo(0L);
+        }
+
+        /** Registers a new customer and signs them in. */
+        private String customerToken(String name) {
+            String email = newEmail(name);
+            register(email);
+            return tokenFor(signIn(email, PASSWORD, "openid"));
+        }
+
+        /** 50.00 EUR with a fee of 0.50 EUR. */
+        private String transfer(String from, String to, String fee) {
+            return """
+                    {"kind": "TRANSFER", "postings": [
+                      {"accountId": "%s", "amountMinor": -5050, "currency": "EUR"},
+                      {"accountId": "%s", "amountMinor": 5000, "currency": "EUR"},
+                      {"accountId": "%s", "amountMinor": 50, "currency": "EUR"}]}""".formatted(from, to, fee);
+        }
+
+        private void assertRefused(MvcTestResult response, int status, String code) {
+            assertThat(response).hasStatus(status);
+            assertThat(body(response).path("code").asString()).isEqualTo(code);
+            assertThat(body(response).has("id")).isFalse();
+            assertThat(response).doesNotContainHeader(HttpHeaders.LOCATION);
+        }
+
+    }
+
     /**
-     * Registers a customer whose EUR account holds 100.00 EUR. Only a bank officer can put the first money there; until the
-     * setup has one (Rule 5), the test acts as the bank and adds one.
+     * Registers a customer whose EUR account holds 100.00 EUR. Only a bank officer can put the first money there.
      */
     private String openFundedAccount(String email) {
         register(email);
         String accountId = openEurAccount(tokenFor(signIn(email, PASSWORD, "openid"))).required("id").asString();
-        String settlement = internalAccount("SETTLEMENT");
-        String officer = "officer-" + UUID.randomUUID();
-        keycloak.addIdentity(officer, "officers-secret", "ledger:admin");
-        assertThat(book(tokenOfItsOwn(officer, "officers-secret"), UUID.randomUUID().toString(), """
+        String booking = firstMoney(internalAccount("SETTLEMENT"), accountId);
+        assertThat(book(officerToken(), UUID.randomUUID().toString(), booking)).hasStatus(201);
+        return accountId;
+    }
+
+    /** 100.00 EUR from SETTLEMENT, which only a bank officer may book. */
+    private static String firstMoney(String settlement, String account) {
+        return """
                 {"kind": "FIRST_MONEY", "postings": [
                   {"accountId": "%s", "amountMinor": -10000, "currency": "EUR"},
-                  {"accountId": "%s", "amountMinor": 10000, "currency": "EUR"}]}""".formatted(settlement, accountId)))
-                .hasStatus(201);
-        return accountId;
+                  {"accountId": "%s", "amountMinor": 10000, "currency": "EUR"}]}""".formatted(settlement, account);
+    }
+
+    private String officerToken() {
+        return tokenFor(signIn(OFFICER, DEMO_PASSWORD, "openid"));
     }
 
     private String transfersServiceToken() {
@@ -318,6 +602,15 @@ class SignInIT {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(booking)
                 .exchange();
+    }
+
+    private void assertPosting(MvcTestResult entry, String accountId, long amountMinor, long balanceAfterMinor) {
+        JsonNode posting = body(entry).required("postings").valueStream()
+                .filter(candidate -> candidate.required("accountId").asString().equals(accountId))
+                .findFirst().orElseThrow();
+        assertThat(posting.required("amountMinor").longValue()).isEqualTo(amountMinor);
+        assertThat(posting.required("currency").asString()).isEqualTo("EUR");
+        assertThat(posting.required("balanceAfterMinor").longValue()).isEqualTo(balanceAfterMinor);
     }
 
     /** The bank's own accounts, which only a service can read. */
@@ -355,15 +648,19 @@ class SignInIT {
      */
     private Page register(String email, String password) {
         Browser browser = new Browser();
-        Page form = browser.open(signInAddress("openid", "create"));
+        Page form = browser.open(signInAddress(WEB_UI, "openid", "create"));
         assertThat(form.status()).as("the registration page of the identity provider").isEqualTo(200);
         return browser.submit(form, Map.of("email", email, "password", password, "password-confirm", password));
     }
 
     /** Signs in with a new browser. Ends back at the bank, or on the page that says why not. */
     private Page signIn(String email, String password, String scope) {
+        return signIn(WEB_UI, email, password, scope);
+    }
+
+    private Page signIn(String application, String email, String password, String scope) {
         Browser browser = new Browser();
-        Page form = browser.open(signInAddress(scope, "login"));
+        Page form = browser.open(signInAddress(application, scope, "login"));
         if (form.isBackAtTheBank()) {
             return form;
         }
@@ -378,16 +675,23 @@ class SignInIT {
             assertThat(signedIn.parameter("error")).isEqualTo("invalid_scope");
             return Set.of();
         }
-        String claims = tokenFor(signedIn).split("\\.")[1];
-        return Set.of(json.readTree(Base64.getUrlDecoder().decode(claims)).required("scope").asString().split(" "));
+        return permissions(tokenFor(signedIn));
+    }
+
+    /** What the token lets its owner do. {@code openid} only says that it comes from a sign-in. */
+    private Set<String> permissions(String token) {
+        String claims = token.split("\\.")[1];
+        return Stream.of(json.readTree(Base64.getUrlDecoder().decode(claims)).path("scope").asString("").split(" "))
+                .filter(permission -> !permission.isEmpty() && !permission.equals("openid"))
+                .collect(Collectors.toSet());
     }
 
     /** One verifier for all sign-ins is enough here: it protects a real browser's code from other apps (PKCE). */
     private static final String CODE_VERIFIER = "a-code-verifier-of-at-least-forty-three-characters";
 
-    private URI signInAddress(String scope, String prompt) {
+    private URI signInAddress(String application, String scope, String prompt) {
         return UriComponentsBuilder.fromUriString(keycloak.realmUrl() + "/protocol/openid-connect/auth")
-                .queryParam("client_id", WEB_UI)
+                .queryParam("client_id", application)
                 .queryParam("response_type", "code")
                 .queryParam("redirect_uri", WEB_UI_ADDRESS)
                 .queryParam("scope", scope)
@@ -399,9 +703,13 @@ class SignInIT {
 
     /** What the UI does once the customer is back: it exchanges the code in its address for a token. */
     private String tokenFor(Page signedIn) {
+        return tokenFor(WEB_UI, signedIn);
+    }
+
+    private String tokenFor(String application, Page signedIn) {
         assertThat(signedIn.isBackAtTheBank()).as("signed in: %s", signedIn.text()).isTrue();
         assertThat(signedIn.parameter("code")).as("the code in %s", signedIn.address()).isNotBlank();
-        return token(Map.of("grant_type", "authorization_code", "client_id", WEB_UI, "redirect_uri", WEB_UI_ADDRESS,
+        return token(Map.of("grant_type", "authorization_code", "client_id", application, "redirect_uri", WEB_UI_ADDRESS,
                 "code", signedIn.parameter("code"), "code_verifier", CODE_VERIFIER));
     }
 
@@ -414,15 +722,19 @@ class SignInIT {
     }
 
     private JsonNode openEurAccount(String token) {
-        MvcTestResult opened = mvc.post().uri("/api/v1/accounts")
+        MvcTestResult opened = requestEurAccount(token, UUID.randomUUID().toString());
+        assertThat(opened).hasStatus(201);
+        return getAccount(token, body(opened).required("id").asString());
+    }
+
+    private MvcTestResult requestEurAccount(String token, String idempotencyKey) {
+        return mvc.post().uri("/api/v1/accounts")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
-                .header("Idempotency-Key", UUID.randomUUID().toString())
+                .header("Idempotency-Key", idempotencyKey)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         {"currency": "EUR"}""")
                 .exchange();
-        assertThat(opened).hasStatus(201);
-        return getAccount(token, body(opened).required("id").asString());
     }
 
     private JsonNode getAccount(String token, String accountId) {

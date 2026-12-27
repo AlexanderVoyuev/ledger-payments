@@ -21,7 +21,7 @@ Work in progress. The core of the ledger is built and tested; sending a transfer
 |---|---|
 | `ledger-service` | Accounts, bookings, posting history and reversals work. Every booking is published to Kafka through an outbox. |
 | `transfers-service` | Skeleton. The behaviour is agreed in a spec, none of it is implemented. |
-| `api-gateway` | Routes `/api/v1/accounts/**` and `/api/v1/transfers/**`. No token checks or rate limits yet. |
+| `api-gateway` | Routes `/api/v1/accounts/**` and `/api/v1/transfers/**`. Refuses a request without a valid sign-in. No rate limits yet. |
 | `frontend` | Skeleton: an empty page with a header. |
 | Sign-in | Customers can register and sign in with Keycloak, and `ledger-service` accepts their tokens. The UI has no sign-in yet (see [Run](#run)). |
 
@@ -29,14 +29,14 @@ Each feature starts as a spec with rules and examples, and its acceptance tests 
 
 | Spec | Service | State |
 |---|---|---|
-| [Open an account](docs/specs/open-account.md) | `ledger-service` | implemented, except the check that a read-only sign-in may not open an account |
+| [Open an account](docs/specs/open-account.md) | `ledger-service` | implemented |
 | [Close an account](docs/specs/close-account.md) | `ledger-service` | implemented |
 | [Book a journal entry](docs/specs/book-journal-entry.md) | `ledger-service` | implemented |
 | [Posting history](docs/specs/posting-history.md) | `ledger-service` | implemented |
 | [Reverse a journal entry](docs/specs/reverse-journal-entry.md) | `ledger-service` | implemented |
 | [Publish journal entries](docs/specs/publish-journal-entries.md) | `ledger-service` | implemented |
 | [Send a transfer](docs/specs/send-transfer.md) | `transfers-service` | agreed, not implemented |
-| [Sign in](docs/specs/sign-in.md) | `api-gateway` | in progress: rules 1 and 2 of 7 |
+| [Sign in](docs/specs/sign-in.md) | `api-gateway` | in progress: rules 1 to 5 of 7 |
 
 Next: the ledger's concurrency and property tests, then transfers with fee, idempotency and recovery after a timeout, then
 the UI.
@@ -82,7 +82,8 @@ Accounts, events and customers are kept when you stop and start it. `docker comp
 Health check of the gateway: `curl localhost:8080/actuator/health`.
 
 Customers register and sign in on Keycloak's own pages (http://localhost:8180), which return them to the UI. Two demo customers exist
-already: anna.demo@example.com and john.demo@example.com, both with the password `demo-password-for-local-use`.
+already, anna.demo@example.com and john.demo@example.com, and a bank officer, officer.demo@example.com, all with the password
+`demo-password-for-local-use`.
 
 **Known gap:** the UI does not send customers there yet, so there is no simple way to get a token by hand. For now, the acceptance tests
 are the way to see the ledger work; `SignInIT` registers, signs in and opens an account as a browser would.

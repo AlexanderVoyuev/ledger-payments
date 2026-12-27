@@ -98,7 +98,7 @@ public class TestTokens {
 				"sub":"%s",""".formatted(customerId);
 		String unsigned = encode("""
 				{"alg":"RS256","typ":"JWT"}""") + "." + encode("""
-				{%s"scope":"%s","iat":%d,"exp":%d}""".formatted(subject, scope, iat, iat + 3600));
+				{%s"aud":"ledger-payments","scope":"%s","iat":%d,"exp":%d}""".formatted(subject, scope, iat, iat + 3600));
 		try {
 			Signature signature = Signature.getInstance("SHA256withRSA");
 			signature.initSign(key);
