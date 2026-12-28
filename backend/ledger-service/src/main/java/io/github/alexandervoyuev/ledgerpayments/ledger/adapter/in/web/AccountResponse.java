@@ -19,7 +19,7 @@ record AccountResponse(UUID id, String currency, String status,
 				closedAt(account.status()), balanceMinor, balanceMinor, account.isDefault());
 	}
 
-	private static String code(AccountStatus status) {
+	static String code(AccountStatus status) {
 		return switch (status) {
 			case AccountStatus.Open() -> "OPEN";
 			case AccountStatus.Closed _ -> "CLOSED";

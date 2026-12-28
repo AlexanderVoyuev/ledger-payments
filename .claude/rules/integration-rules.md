@@ -26,18 +26,31 @@ Commands are synchronous REST (`RestClient` HTTP interfaces). Facts are Kafka ev
 ## Calls to ledger-service (`adapter/out/ledger`)
 
 - Send `Idempotency-Key` = the caller's own id (the transfer id). `ledger-service` stores it as the entry's source id.
-- Every call has a timeout (connect 500 ms, read 2 s), at most 3 retries with jittered backoff, and a Resilience4j circuit breaker. Only
-  idempotent calls are retried.
+- Within a customer's request, all calls together get 1.5 seconds, and none is retried (`send-transfer.md` Q16).
+  `LedgerClient.answeringWithin` sets that limit; `TimeLimit` applies it to every request, the sign-in included.
+- Every call has a timeout (connect 500 ms, read 2 s), and later a Resilience4j circuit breaker, which is not built yet. The recovery job
+  retries, with the pauses of ADR 7. Only idempotent calls are retried.
 - **A timeout is not a failure**: the booking may have happened. The transfer becomes PENDING (202), never REJECTED.
+- Look the customer's key up before any call to the ledger, so a repeat is answered while the ledger is down. If the ledger does not answer
+  the look-up of the accounts, or cannot name its fee accounts, no booking was asked for: 503, nothing stored, the key unused
+  (`send-transfer.md` Q13).
 
 ## Recovery job (`adapter/in/scheduling`)
 
+- Every copy of the service looks every second for transfers that are due (`RecoveryJob`).
 - Retries PENDING transfers through an inbound port, with the same key. It never creates a new one.
 - Also retries REQUESTED transfers older than a minute: a crash between saving the transfer and calling `ledger-service` leaves them.
 - Takes them with `FOR UPDATE SKIP LOCKED`, keeps trying with growing pauses until the ledger answers, and alerts after one hour. It never
   marks a transfer REJECTED without the ledger's answer (`send-transfer.md` Q10).
+- The alert (`UnfinishedTransferAlert`) is an ERROR line, once for each transfer that turns an hour old, so a stuck one does not hide the
+  next. It names the ten oldest. It runs at a fixed rate: the job can hold the thread of the fixed-delay tasks while the ledger does not
+  answer.
+- Takes the transfer that has waited longest for its turn, not the oldest one, or transfers without an answer would hold up the others.
+- Taking a transfer sets its next time in the same statement (`UnfinishedTransferRepository`, `RecoverySchedule`). Commit it before the
+  ledger is asked.
 - A customer's retry with the same key never calls `ledger-service`: it returns the current state. Only the recovery job finishes a PENDING
-  transfer (ADR 7).
+  transfer (ADR 7). If the transfer is still REQUESTED, the retry waits for it, until 1.5 seconds after it was created
+  (Q17, `transfer.ledger-wait` in `application.yaml`).
 
 ## Events (`adapter/*/messaging`)
 

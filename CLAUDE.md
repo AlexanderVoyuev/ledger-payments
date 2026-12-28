@@ -46,6 +46,7 @@ From `backend/`:
 ./gradlew :ledger-service:test --tests '*MoneyTest.someMethod'             # one method
 ./gradlew :ledger-service:test --tests '*BookJournalEntryIT'               # one acceptance class
 ./gradlew :ledger-service:test --tests '*HexagonalArchitectureTests'       # layer check only, no Docker needed
+./gradlew :transfers-service:updateJooq          # after changing a migration of transfers-service: regenerate, then commit
 ./gradlew :ledger-service:bootRun                # start one service (first: docker compose up -d postgres kafka keycloak, in the root)
 ./gradlew :ledger-service:bootTestRun            # the same, with its database from Testcontainers
 ```
@@ -106,6 +107,8 @@ adapter/out/ledger/      HTTP client for ledger-service (transfers-service only)
 - Dependencies flow inward: adapter → application → domain.
 - Domain uses only the JDK (and the Kotlin standard library in `transfers-service`). Application adds only `@Service` and `@Transactional`.
 - Controllers NEVER contain logic. Inbound adapters call inbound ports only; outbound adapters implement outbound ports only.
+  The exception is upkeep that only watches or cleans what an outbound adapter stores, such as `OutboxAlert` and
+  `UnfinishedTransferAlert`: it lives beside that adapter with its own timer, and decides nothing about money.
 - `HexagonalArchitectureTests` (ArchUnit) enforces these dependency rules in `ledger-service` and `transfers-service` (ADR 3).
 - Constructor injection only (no field `@Autowired`).
 
@@ -145,7 +148,8 @@ Example: A sends 50.00 EUR to B with a 0.50 EUR fee. One entry, three postings: 
 ### Transfers
 
 - States: REQUESTED → COMPLETED, REJECTED or PENDING; PENDING → COMPLETED or REJECTED; COMPLETED → REVERSED.
-- Every public POST needs an `Idempotency-Key` header. A repeat returns the first response; the same key with another body is refused.
+- Every public POST needs an `Idempotency-Key` header. A repeat returns the first response, or, for a transfer, its current
+  state (`send-transfer.md` Q9); the same key with another body is refused.
 - A rejected transfer is stored as REJECTED and nothing is booked.
 - **A timeout from `ledger-service` is not a failure**, because the booking may have happened. Answer 202 PENDING; the recovery job retries
   with the same key.
@@ -197,9 +201,10 @@ Verify coverage, service boundaries, no AI smells. Update CLAUDE.md or the match
 - UI mockups: https://claude.ai/artifact/BVYhvzwoawfaczHDSnmsDU
 - Architecture decisions: numbered ADRs in `docs/adr/`.
 
-## Status (2026-12-28)
+## Status (2026-12-29)
 
-`docs/specs/open-account.md` is agreed: rules 1 to 7 are implemented (the rule 2 checks that needed bookings are tested with
+`docs/specs/open-account.md` is agreed: rules 1 to 8 are implemented (Rule 8, added 2026-12-28 for `send-transfer.md`, shows a customer's
+account to a trusted service at `/internal/customer-accounts/{id}`; the rule 2 checks that needed bookings are tested with
 `book-journal-entry.md` and `posting-history.md`), its notes from other specs included; the permission checks are tested in `SignInIT`.
 `docs/specs/close-account.md` is agreed (2026-12-20); rules 1 to 7 are implemented; the reversal example of its rule 3 is tested in
 `reverse-journal-entry.md` Rule 4.
@@ -218,15 +223,21 @@ Its Rule 2 shows the transfer id as the caller sent it, as text (Q10).
 `book-journal-entry.md` for reversals: the caller names the transfer, and the ledger builds the mirror.
 `docs/specs/publish-journal-entries.md` is agreed (2026-12-25), with Q1 to Q16; Rules 1 to 7 are implemented (Rule 3 with
 one relay at a time, ADR 11).
-`docs/specs/send-transfer.md` is agreed (2026-12-21), for `transfers-service` in Kotlin (ADR 7); none of its rules is implemented, and it
-waits for booking; Q12 (at most 1,000,000.00 per transfer, fee included) was added the same day.
+`docs/specs/send-transfer.md` is agreed (2026-12-21), for `transfers-service` in Kotlin (ADR 7); Q12 (at most 1,000,000.00 per transfer, fee
+included) was added the same day, Q13 (the key is looked up before the ledger is asked), Q14 (an account that is not found is 422) and Q15
+(no amount with a decimal point) on 2026-12-28; on 2026-12-29, Q7 changed (no fee when a transfer sends all of a balance of exactly 0.50
+too), Q13 was extended to the ledger's fee accounts, and Q16 (one deadline of 1.5 seconds for all calls to the ledger), Q17 (a retry waits
+for a first request that is still being booked) and Q18 (looking up a rejected transfer shows why) were added. Rules 1 to 7 are implemented
+(`SendTransferIT`, and `SendTransferPropertyTest` for Rule 5), with WireMock in place of `ledger-service` and Keycloak; the recovery job has
+no circuit breaker yet. A `SignInIT` with the real Keycloak, for the examples of `sign-in.md` that wait for transfers, is
+not written yet.
 `docs/specs/reverse-transfer.md` is agreed (2026-12-28), with Q1 to Q8, for `transfers-service`; none of its rules is implemented, and it
 waits for `send-transfer.md`. Its Q1 lets a bank officer look up a single transfer, and its Q6 keeps a transfer COMPLETED while its
 reversal, a record of its own, is pending.
 `docs/specs/sign-in.md` is agreed (2026-12-26), with Q1 to Q18, for `api-gateway`, Keycloak and the permission checks of `ledger-service`;
 Rules 1, 2 and 5 are implemented and tested in `ledger-service` (`SignInIT`), Rules 3, 4, 6 and 7 in both services: each has a `SignInIT`.
-Rule 5 checks for transfers only that the permission is in the token, until `transfers-service` is built, and the counter-example of Rule 6
-with a PENDING transfer and the example of Rule 7 wait for it. Nothing else is built yet.
+`transfers-service` checks its own permissions of Rule 5 (`TransferControllerTest`, `SendTransferIT`). The counter-example of Rule 6 with a
+PENDING transfer and the examples of Rule 7 about sending wait for a `SignInIT` there.
 `docs/specs/ledger-under-load.md` is agreed (2026-12-28), with Q1 to Q5; Rules 1 to 4 are implemented as tests only, because it adds no
 behaviour: `LedgerUnderLoadIT` for Rules 1 to 3 and `LedgerPropertyTest` for Rule 4. Step 1 of the build order is complete.
 Update this section when a spec or rule changes state.
@@ -259,7 +270,7 @@ Do not settle these silently. Raise the question in /discover for the feature th
 5. HTTP contract tests: Spring Cloud Contract or Pact?
 
 Proposed defaults, to be confirmed in the spec: a reversal that would push the receiver below zero is rejected with `INSUFFICIENT_FUNDS`;
-idempotency keys are kept for 24 hours; 8 fee sub-accounts per currency; another customer's account returns 404, not 403. Confirmed for opening and reading
-accounts (`open-account.md`) and for closing them (`close-account.md`): 24 hours and 404. Confirmed for booking (`book-journal-entry.md`
-Q5): 8 fee sub-accounts per currency, which the fee story may change. Confirmed for reversals in the ledger (`reverse-journal-entry.md`
-Q4): `INSUFFICIENT_FUNDS`.
+idempotency keys are kept for 24 hours; 8 fee sub-accounts per currency; another customer's account returns 404, not 403. Confirmed for
+opening and reading accounts (`open-account.md`) and for closing them (`close-account.md`): 24 hours and 404. Confirmed for sending
+transfers (`send-transfer.md` Rule 5): 24 hours. Confirmed for booking (`book-journal-entry.md` Q5): 8 fee sub-accounts per currency, which
+the fee story may change. Confirmed for reversals in the ledger (`reverse-journal-entry.md` Q4): `INSUFFICIENT_FUNDS`.

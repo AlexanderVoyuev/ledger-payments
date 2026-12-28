@@ -388,6 +388,74 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "503":
           $ref: "#/components/responses/TokenCannotBeChecked"
+  /internal/customer-accounts/{id}:
+    get:
+      summary: Read any customer's account, as a service
+      description: >-
+        Internal only: the gateway never routes `/internal/**`. A service checks here whose an account is before it moves
+        money (open-account.md Rule 8). The answer is what was true when it was read: a booking checks it again. One of the
+        bank's own accounts is never read here
+      security:
+        - serviceToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The account's owner, currency, status and available balance
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, ownerId, currency, status, availableBalanceMinor]
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  ownerId:
+                    description: The owner's permanent customer id, the `sub` of their token
+                    type: string
+                    format: uuid
+                  currency:
+                    type: string
+                    enum: [EUR, USD]
+                  status:
+                    type: string
+                    enum: [OPEN, CLOSED]
+                  availableBalanceMinor:
+                    description: Ledger balance minus active holds, in minor units
+                    type: integer
+                    format: int64
+        "400":
+          description: The id is not a UUID (`VALIDATION_FAILED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: No token, or an invalid one (`UNAUTHENTICATED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The token lacks the `ledger:book` scope (`MISSING_PERMISSION`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No customer has an account with this id; one of the bank's looks the same (`ACCOUNT_NOT_FOUND`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/TokenCannotBeChecked"
   /internal/bookings:
     post:
       summary: Book a journal entry

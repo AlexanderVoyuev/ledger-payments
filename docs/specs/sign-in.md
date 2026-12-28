@@ -190,9 +190,11 @@ The times are those of Q9.
 | Anna's token expires | she must wait until it is back |
 | the gateway or a service restarts and cannot check any token | it starts; Anna is told to try again later (Q10), and is served once the identity provider is back |
 
-- Example: The one where Anna sends 50.00 EUR while `transfers-service` cannot renew its own sign-in. The ledger was not asked, so the
-  transfer is PENDING, not REJECTED. When the identity provider is back, the recovery job books it once: Anna −50.50, John +50.00,
-  FEE +0.50.
+- Example: The one where Anna sends 50.00 EUR, her accounts are checked, and then `transfers-service` cannot renew its own sign-in to ask for
+  the booking. The transfer is PENDING, not REJECTED. When the identity provider is back, the recovery job books it once: Anna −50.50,
+  John +50.00, FEE +0.50.
+- Example: The one where Anna sends 50.00 EUR while `transfers-service` cannot renew its own sign-in, so it cannot check the accounts either.
+  She is told to try again later, and no transfer is created (changed on 2026-12-28 to follow `send-transfer.md` Q13; it was PENDING).
 - Decided (Q10, 2026-12-26): when her token cannot be checked at all, Anna is told to try again later. She is signed in, and the problem is
   ours. `web-rules.md` has a new answer for it. Rejected: "not signed in", which would send her to a sign-in that is down as well.
 - Decided (Q18, 2026-12-27): while the identity provider is down, the gateway and every service go on with the last keys they got, however

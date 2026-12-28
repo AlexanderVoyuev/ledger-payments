@@ -56,7 +56,7 @@ These must stay green and must not be scaled down. Never hide a concurrency bug 
 |---|---|
 | Invariant check, after every suite | Every entry sums to zero per currency; every cached balance equals the sum of its postings. `LedgerInvariants`, a JUnit extension (`@ExtendWith`) on every test class that commits, since each test context has its own database |
 | Concurrency test | 200 workers, 10 accounts, 10,000 transfers: exact balances, no deadlocks, none negative (`LedgerUnderLoadIT`, with a database of its own) |
-| Parallel duplicates | 20 identical requests at once create exactly one transfer; in the ledger, exactly one entry (`LedgerUnderLoadIT`) |
+| Parallel duplicates | 20 identical requests at once create exactly one transfer; in the ledger, exactly one entry (`SendTransferIT`, `LedgerUnderLoadIT`) |
 | Failure injection (Toxiproxy) | Timeouts and retries between the two services cause 0 double bookings |
 
 ## Spring Boot 4 test packages

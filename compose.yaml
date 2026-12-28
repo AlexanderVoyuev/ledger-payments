@@ -81,6 +81,11 @@ services:
         SERVICE: transfers-service
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/transfers_db
+      # As for ledger-service.
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI: http://keycloak:8080/realms/ledger-payments/protocol/openid-connect/certs
+      SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_KEYCLOAK_TOKENURI: http://keycloak:8080/realms/ledger-payments/protocol/openid-connect/token
+      LEDGERSERVICE_URL: http://ledger-service:8081
+    # Not on ledger-service: it starts while the ledger is down, and answers "try again later" (send-transfer.md Q13).
     depends_on:
       postgres:
         condition: service_healthy
