@@ -1,5 +1,5 @@
 plugins {
-	id("ledgerpayments.hexagonal-service")
+	id("ledgerpayments.kotlin-hexagonal-service")
 }
 
 description = "Transfer requests, idempotency keys and transfer state"

@@ -39,7 +39,7 @@ model is plain Kotlin. Do not use Ktor, WebFlux, coroutines or R2DBC.
 | Language and runtime | Kotlin 2.4 on the Java 25 toolchain | Context parameters are stable in 2.4. Use them sparingly, for example for a `Clock`. |
 | Framework | Spring Boot 4.2 (Spring Framework 7), `kotlin("plugin.spring")` | JSpecify gives Spring APIs null-safe Kotlin types. Constructor injection only. |
 | Web | Spring MVC with `spring.threads.virtual.enabled=true` | Blocking code on virtual threads, so `@Transactional` and locks behave predictably. |
-| Persistence | PostgreSQL, Flyway, jOOQ 3.20 with Kotlin code generated from the Flyway schema | Every lock is visible in the SQL: `INSERT … ON CONFLICT DO NOTHING`, `FOR UPDATE SKIP LOCKED`. |
+| Persistence | PostgreSQL, Flyway, jOOQ 3.21 with Kotlin code generated from the Flyway schema | Every lock is visible in the SQL: `INSERT … ON CONFLICT DO NOTHING`, `FOR UPDATE SKIP LOCKED`. |
 | Domain model | `@JvmInline value class` for ids, `data class Money`, `sealed interface` for states and results | Only the JDK and the Kotlin standard library. |
 | Calls to `ledger-service` | Spring HTTP interface clients (`RestClient`) with Resilience4j | Connect 500 ms, read 2 s, at most 3 retries with jittered backoff, a circuit breaker (`integration-rules.md`). |
 | Events | Transactional outbox and a polling relay to `transfers.events`, through Spring Kafka | Arrives with the events story, as CLAUDE.md says: added with the first code that needs it. |
@@ -47,7 +47,7 @@ model is plain Kotlin. Do not use Ktor, WebFlux, coroutines or R2DBC.
 | Errors | RFC 9457 `ProblemDetail` with `code` and `traceId` | The same codes and mapping as the other services (`web-rules.md`). |
 | Observability | Micrometer metrics and tracing, OpenTelemetry export | One trace per transfer, across the HTTP call and later the Kafka hop. |
 | Tests | JUnit Jupiter, Kotest assertions and property tests, MockK with springmockk, Testcontainers | See "Testing" below. |
-| Build and quality | Gradle Kotlin DSL, a Kotlin convention plugin in `backend/buildSrc`, detekt, ktlint, Kover | Versions are pinned in `buildSrc`, as for the other services. |
+| Build and quality | Gradle Kotlin DSL, a Kotlin convention plugin in `backend/buildSrc`, detekt, ktlint, Kover | Versions are pinned in `buildSrc`, as for the other services. detekt is 2.0.0-alpha.7: stable 1.23 is built with Kotlin 2.0 and supports JDK 21 at most. |
 
 ## Design
 
@@ -196,8 +196,13 @@ Negative:
 
 ## Follow-ups
 
-- [ ] A Kotlin convention plugin in `backend/buildSrc` (Kotlin, `plugin.spring`, jOOQ code generation, detekt, ktlint, Kover), and
-      `transfers-service` moved to it. Its Java skeleton becomes Kotlin, `HexagonalArchitectureTests` included.
+- [x] A Kotlin convention plugin in `backend/buildSrc` (Kotlin, `plugin.spring`, jOOQ, detekt, ktlint, Kover), and
+      `transfers-service` moved to it. Its Java skeleton is Kotlin, `HexagonalArchitectureTests` included (2026-12-28).
+- [ ] jOOQ code generation, with the first migration of `transfers-service`: until then there is no schema to generate from. It
+      needs a decision first. The `Dockerfile` builds the jar inside `docker build`, where Testcontainers finds no Docker daemon,
+      so generating from a Testcontainers database would break the image build. Options: commit the generated code and check in CI
+      that it is current, or build the jar outside `docker build`.
+- [ ] detekt 2.0 stable instead of the alpha, once it is released.
 - [ ] How `transfers-service` learns the fee sub-account ids in `ledger-service`. Proposed: an internal read of the fee sub-accounts per
       currency, cached at start-up. To be settled before the fee rule is built.
 - [ ] The property test for "at most one transfer and one booking per key" before the first transfer rule.
