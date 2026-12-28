@@ -2,86 +2,105 @@ package io.github.alexandervoyuev.ledgerpayments.gateway;
 
 import com.nimbusds.jose.RemoteKeySourceException;
 import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.source.JWKSetCacheRefreshEvaluator;
+import com.nimbusds.jose.jwk.source.JWKSetSource;
 import com.nimbusds.jose.proc.JWSKeySelector;
 import com.nimbusds.jose.proc.SecurityContext;
+import java.net.URI;
 import java.security.Key;
 import java.text.ParseException;
 import java.time.Duration;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.RequestEntity;
-import org.springframework.http.ResponseEntity;
+import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpRequestFactory;
+import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
-import org.springframework.web.client.RestTemplate;
 
 /**
- * Asks the identity provider for its keys, and goes on with the last ones while it is down. Spring forgets them after 5
- * minutes, but Anna's token may still be valid then (sign-in.md Rule 7). There is no time limit: after a quiet hour the
- * last keys are an hour old, and her token is not.
+ * Asks the identity provider for its keys, and goes on with the last ones while it is down. The cache in front forgets
+ * them after 5 minutes, but Anna's token may still be valid then (sign-in.md Rule 7). There is no time limit: after a
+ * quiet hour the last keys are an hour old, and her token is not.
  */
-class IdentityProviderKeysClient extends RestTemplate {
+class IdentityProviderKeysClient implements JWKSetSource<SecurityContext> {
 
 	private static final Logger log = LoggerFactory.getLogger(IdentityProviderKeysClient.class);
 
 	/** Long enough for everyone who waited for the same answer, and too short to notice once the keys are back. */
 	private static final Duration SHARED_FAILURE = Duration.ofMillis(100);
 
-	private volatile Object lastKeys;
+	private final RestClient client;
+
+	private final String address;
+
+	private volatile JWKSet lastKeys;
 
 	/** By {@link System#nanoTime()}, which does not jump when the clock is set. */
 	private volatile long failedAt = System.nanoTime() - SHARED_FAILURE.toNanos();
 
 	private volatile boolean down;
 
-	IdentityProviderKeysClient(ClientHttpRequestFactory requests) {
-		super(requests);
+	IdentityProviderKeysClient(ClientHttpRequestFactory requests, String address) {
+		this.client = RestClient.builder().requestFactory(requests).build();
+		this.address = address;
 	}
 
 	@Override
-	public <T> ResponseEntity<T> exchange(RequestEntity<?> request, Class<T> responseType) {
+	public JWKSet getJWKSet(JWKSetCacheRefreshEvaluator refreshEvaluator, long currentTime, SecurityContext context)
+			throws RemoteKeySourceException {
 		// Requests wait for the keys in turn, and one with an unseen key may ask twice. If each asked again, the waits would
 		// add up.
 		if (System.nanoTime() - failedAt < SHARED_FAILURE.toNanos()) {
-			return lastKeysOr(new RestClientException("The identity provider gave no keys a moment ago"), responseType);
+			return lastKeysOr(new RestClientException("The identity provider gave no keys a moment ago"));
 		}
 		try {
-			ResponseEntity<T> answer = super.exchange(request, responseType);
-			if (!containsKeys(answer.getBody())) {
-				throw new RestClientException("The answer contains no keys");
-			}
-			lastKeys = answer.getBody();
+			JWKSet keys = askForKeys();
+			lastKeys = keys;
 			down = false;
-			return answer;
+			return keys;
 		}
 		catch (RestClientException ex) {
 			failedAt = System.nanoTime();
 			down = true;
-			ResponseEntity<T> last = lastKeysOr(ex, responseType);
+			JWKSet last = lastKeysOr(ex);
 			log.warn("The identity provider gives no keys, so its last ones stay in use: {}", ex.getMessage());
 			return last;
 		}
 	}
 
-	private <T> ResponseEntity<T> lastKeysOr(RestClientException failure, Class<T> responseType) {
+	private JWKSet lastKeysOr(RestClientException failure) throws RemoteKeySourceException {
 		if (lastKeys == null) {
-			throw failure;
+			throw new RemoteKeySourceException(failure.getMessage(), failure);
 		}
-		return ResponseEntity.ok(responseType.cast(lastKeys));
+		return lastKeys;
 	}
 
 	/**
 	 * A proxy may answer for an identity provider that is down, with a page of its own and 200. A list without a key that
 	 * can be used is no better, and must not replace the last keys (sign-in.md Q18).
 	 */
-	private static boolean containsKeys(Object answer) {
+	private JWKSet askForKeys() {
+		String answer = client.get()
+			.uri(URI.create(address))
+			.accept(MediaType.APPLICATION_JSON, new MediaType("application", "jwk-set+json"))
+			.retrieve()
+			.body(String.class);
 		try {
-			return answer instanceof String text && !JWKSet.parse(text).isEmpty();
+			JWKSet keys = JWKSet.parse(answer == null ? "" : answer);
+			if (keys.isEmpty()) {
+				throw new RestClientException("The answer contains no keys");
+			}
+			return keys;
 		}
 		catch (ParseException ex) {
-			return false;
+			throw new RestClientException("The answer contains no keys", ex);
 		}
+	}
+
+	@Override
+	public void close() {
+		// Nothing to close: the requests keep no connections of their own.
 	}
 
 	/**

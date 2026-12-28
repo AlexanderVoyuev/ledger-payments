@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -498,14 +500,14 @@ class JournalPersistenceAdapterTest {
 	}
 
 	/** Polls the server until some transaction waits for a row lock, or fails after ten seconds. */
-	private void awaitATransactionWaitingForALock() throws InterruptedException {
-		long deadline = System.nanoTime() + SECONDS.toNanos(10);
-		while (jdbc.sql("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")
-			.query(Long.class)
-			.single() == 0) {
-			assertThat(System.nanoTime()).as("a booking waiting for a lock").isLessThan(deadline);
-			Thread.sleep(10);
-		}
+	private void awaitATransactionWaitingForALock() {
+		await("a booking waiting for a lock").atMost(Duration.ofSeconds(10))
+			.pollDelay(Duration.ZERO)
+			.pollInterval(Duration.ofMillis(10))
+			.until(() -> jdbc
+				.sql("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")
+				.query(Long.class)
+				.single() > 0);
 	}
 
 }
