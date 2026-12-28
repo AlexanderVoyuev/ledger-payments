@@ -10,15 +10,16 @@ Tests are executable specifications. NEVER modify a test to make it pass: fix th
 swallowed exceptions.
 
 `transfers-service` is Kotlin (ADR 7). The same kinds, conventions and proofs apply, with these equivalents: Kotest assertions for AssertJ,
-Kotest property tests for jqwik, `@MockkBean` (springmockk) for `@MockitoBean`, a KDoc for the class Javadoc, and repository tests on jOOQ
-against Testcontainers PostgreSQL instead of `@DataJpaTest`.
+Kotest property tests for the seeded random sequences, `@MockkBean` (springmockk) for `@MockitoBean`, a KDoc for the class Javadoc, and
+repository tests on jOOQ against Testcontainers PostgreSQL instead of `@DataJpaTest`.
 
 ## Kinds of test
 
 Acceptance tests (`*IT`) live in `<service root package>/acceptance/`. Unit and slice tests (`*Test`) live beside their production code.
 
-- **Domain:** plain JUnit + AssertJ, NO Spring. jqwik property tests: any random sequence of transfers, fees and reversals keeps the ledger
-  invariants.
+- **Domain:** plain JUnit + AssertJ, NO Spring. Property tests: any random sequence of transfers, fees and reversals keeps the ledger
+  invariants (`LedgerPropertyTest`). They use `java.util.Random` in plain JUnit, with new seeds on every run, and a failure names its seed.
+  Not jqwik: its maintainers do not want it used with AI coding agents since 1.10, and it is built for JUnit Platform 1.
 - **Repository:** `@DataJpaTest` + `@Import(<Adapter>.class)` on PostgreSQL. Call `TestEntityManager` `flush()` and `clear()` before reading
   back, so the test really reloads from the database.
 - **Web:** `@WebMvcTest(<Controller>.class)` with `@MockitoBean` for the in-ports. Mocks are allowed only here, never in acceptance tests. For
@@ -54,8 +55,8 @@ These must stay green and must not be scaled down. Never hide a concurrency bug 
 | Proof | What it checks |
 |---|---|
 | Invariant check, after every suite | Every entry sums to zero per currency; every cached balance equals the sum of its postings. `LedgerInvariants`, a JUnit extension (`@ExtendWith`) on every test class that commits, since each test context has its own database |
-| Concurrency test | 200 workers, 10 accounts, 10,000 transfers: exact balances, no deadlocks, none negative |
-| Parallel duplicates | 20 identical requests at once create exactly one transfer |
+| Concurrency test | 200 workers, 10 accounts, 10,000 transfers: exact balances, no deadlocks, none negative (`LedgerUnderLoadIT`, with a database of its own) |
+| Parallel duplicates | 20 identical requests at once create exactly one transfer; in the ledger, exactly one entry (`LedgerUnderLoadIT`) |
 | Failure injection (Toxiproxy) | Timeouts and retries between the two services cause 0 double bookings |
 
 ## Spring Boot 4 test packages

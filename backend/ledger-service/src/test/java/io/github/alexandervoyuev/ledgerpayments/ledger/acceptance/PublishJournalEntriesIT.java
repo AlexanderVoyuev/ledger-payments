@@ -880,8 +880,11 @@ class PublishJournalEntriesIT {
                 + "publish: the outbox protects against losing Kafka, not against losing the ledger.")
         void booksAndPublishesNothingWhileTheDatabaseIsDown() throws Exception {
             Map<String, Holder> holders = annaJohnFeeAndSettlement();
-            List<Event> expected = new ArrayList<>(
-                    events(fundAnna(holders), "SETTLEMENT -10000, Anna +10000", holders));
+            MvcTestResult firstMoney = fundAnna(holders);
+            List<Event> expected = new ArrayList<>(events(firstMoney, "SETTLEMENT -10000, Anna +10000", holders));
+            // Otherwise the relay may lose its session between sending an event and noting it, and rightly sends it again
+            // (Rule 4).
+            awaitNotedAsPublished(entryId(firstMoney), 2);
 
             MvcTestResult refused = whileTheDatabaseIsDown(
                     () -> book(UUID.randomUUID().toString(), "Anna -5050, John +5000, FEE +50", holders));
@@ -1105,20 +1108,8 @@ class PublishJournalEntriesIT {
             return entryId(book(UUID.randomUUID().toString(), "Anna -5050, John +5000, FEE +50", holders));
         }
 
-        /** Its age counts from this note, not from its arrival on the topic a moment earlier. */
-        private void awaitNotedAsPublished(String entryId, int events) {
-            await().atMost(PUBLISHED_WITHIN).until(() -> inOutbox(entryId, "published_at IS NOT NULL") == events);
-        }
-
         private void awaitRemovedFromOutbox(String entryId) {
             await().atMost(CLEANED_UP_WITHIN).until(() -> inOutbox(entryId, "true") == 0);
-        }
-
-        /** How many of the entry's events are in the outbox and meet the condition. */
-        private int inOutbox(String entryId, String condition) {
-            return JdbcClient.create(dataSource)
-                    .sql("SELECT count(*) FROM outbox_event WHERE payload ->> 'entryId' = :entryId AND " + condition)
-                    .param("entryId", entryId).query(Integer.class).single();
         }
 
     }
@@ -1346,6 +1337,18 @@ class PublishJournalEntriesIT {
     private String entryId(MvcTestResult booked) {
         assertThat(booked).hasStatus(201);
         return body(booked).required("id").asString();
+    }
+
+    /** The relay's note that Kafka took the events, a moment after they arrive on the topic. Their age counts from it. */
+    private void awaitNotedAsPublished(String entryId, int events) {
+        await().atMost(PUBLISHED_WITHIN).until(() -> inOutbox(entryId, "published_at IS NOT NULL") == events);
+    }
+
+    /** How many of the entry's events are in the outbox and meet the condition. */
+    private int inOutbox(String entryId, String condition) {
+        return JdbcClient.create(dataSource)
+                .sql("SELECT count(*) FROM outbox_event WHERE payload ->> 'entryId' = :entryId AND " + condition)
+                .param("entryId", entryId).query(Integer.class).single();
     }
 
     /** Pauses Kafka, which keeps its port, unlike a restart: it answers nobody until it goes on. */
