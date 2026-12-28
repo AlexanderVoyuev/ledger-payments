@@ -18,7 +18,8 @@ import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 /**
  * Signs customer tokens with a key pair that exists only for this test run, and gives the service a decoder that
  * checks them with the public key.
- * Stands in for the identity provider until registration is built.
+ * For tests that need no real sign-in, or a token the identity provider would never issue, such as one signed by someone
+ * else. {@code SignInIT} signs in at the real identity provider.
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestTokens {
@@ -97,7 +98,7 @@ public class TestTokens {
 				"sub":"%s",""".formatted(customerId);
 		String unsigned = encode("""
 				{"alg":"RS256","typ":"JWT"}""") + "." + encode("""
-				{%s"scope":"%s","iat":%d,"exp":%d}""".formatted(subject, scope, iat, iat + 3600));
+				{%s"aud":"ledger-payments","scope":"%s","iat":%d,"exp":%d}""".formatted(subject, scope, iat, iat + 3600));
 		try {
 			Signature signature = Signature.getInstance("SHA256withRSA");
 			signature.initSign(key);

@@ -35,6 +35,7 @@ paths:
 | 404 | not found |
 | 409 | state conflict |
 | 422 | business rejection |
+| 503 | the token cannot be checked, because the identity provider is down (`sign-in.md` Q10) |
 
 - 404 is for the resource in the path. An account named in a request body is data: within a booking, an unknown one is 422
   `ACCOUNT_NOT_FOUND`, a business rejection like a closed account, because a caller could mistake a 404 for a wrong URL
@@ -42,7 +43,8 @@ paths:
 
 - Errors are RFC 9457 `ProblemDetail` (`application/problem+json`) plus `code` and `traceId`. Codes: `VALIDATION_FAILED`, `UNAUTHENTICATED`,
   `MISSING_PERMISSION`, `ACCOUNT_NOT_FOUND`, `ACCOUNT_LIMIT_REACHED`, `ACCOUNT_CLOSED`, `ACCOUNT_NOT_EMPTY`, `CURRENCY_MISMATCH`, `INSUFFICIENT_FUNDS`,
-  `IDEMPOTENCY_KEY_REUSED`, `ENTRY_NOT_FOUND`, `TRANSFER_NOT_FOUND`, `TRANSFER_NOT_REVERSIBLE`.
+  `IDEMPOTENCY_KEY_REUSED`, `ENTRY_NOT_FOUND`, `TRANSFER_NOT_FOUND`, `TRANSFER_NOT_REVERSIBLE`,
+  `TEMPORARILY_UNAVAILABLE`.
 - Domain exceptions are mapped to HTTP here and nowhere else. Never swallow an exception or leak infrastructure details.
 - `docs/api/<service>.yaml` (OpenAPI) describes only what the code implements, plus a "Not built yet" list. Update it in the same change
   whenever an endpoint, field, status code or error body changes.
@@ -50,10 +52,20 @@ paths:
 ## Security
 
 JWT resource server with scopes `accounts:read`, `accounts:write`, `transfers:read`, `transfers:write`, `ledger:book`, `ledger:admin`. A
-customer sees and moves only their own money. Reversing a transfer needs `ledger:admin` at `transfers-service`, which then
-reverses the booking at `ledger-service` with its own identity and `ledger:book` (`reverse-journal-entry.md` Q10). Services forward the user's JWT, with one exception: a booking
-is made with the calling service's own identity and the `ledger:book` scope, on `/internal/**` only, because the recovery job retries it
-without a user (`book-journal-entry.md` Q11). The caller still checks that the customer owns the account they send from. Funding from
-SETTLEMENT needs `ledger:admin` (Q12).
+customer sees and moves only their own money. Reversing a transfer needs `ledger:admin` at `transfers-service`, which then reverses the
+booking at `ledger-service` with its own identity and `ledger:book` (`reverse-journal-entry.md` Q10). Services forward the user's JWT, with
+one exception: a booking is made with the calling service's own identity and the `ledger:book` scope, on `/internal/**` only, because the
+recovery job retries it without a user (`book-journal-entry.md` Q11). The caller still checks that the customer owns the account they send
+from. Funding from SETTLEMENT needs `ledger:admin` (Q12). A sign-in with `ledger:admin` and any customer scope may do neither: it is
+misconfigured (`sign-in.md` Q14).
+
+The gateway and every service each check that a token is genuine, current and ours (its `aud` names `ledger-payments`), with no extra time
+once it has expired (`sign-in.md` Q15); only the service checks scopes and the owner (Q6). A service's token names it by a fixed name such
+as `transfers-service`, never by a generated id: that name is part of the key that stops a double booking (Q4).
+
+A service waits at most 1.5 seconds for the identity provider's keys (`identity-provider` in `application.yaml`). Then it goes on with the
+last keys it got, however old (`IdentityProviderKeysClient`, `sign-in.md` Rule 7). It answers 503 only if it never got any, or if the token
+is signed with a key that is not among them, because nobody knows then whether the token is good (Q10). The wait must stay below the
+gateway's 2 seconds for a service, or the caller gets the gateway's own error instead.
 
 Tests: `@WebMvcTest` for one controller. See `test-rules.md`.

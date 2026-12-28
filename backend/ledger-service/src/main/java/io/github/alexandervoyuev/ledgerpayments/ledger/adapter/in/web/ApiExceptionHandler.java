@@ -1,5 +1,7 @@
 package io.github.alexandervoyuev.ledgerpayments.ledger.adapter.in.web;
 
+import java.net.URI;
+
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountClosedException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountLimitReachedException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.AccountNotEmptyException;
@@ -13,9 +15,14 @@ import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.InvalidJourn
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.MissingPermissionException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.UnknownAccountException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.UnsupportedCurrencyException;
+import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.converter.HttpMessageConverter;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.http.server.ServerHttpRequest;
+import org.springframework.http.server.ServerHttpResponse;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -24,9 +31,10 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice;
 
 @RestControllerAdvice
-class ApiExceptionHandler {
+class ApiExceptionHandler implements ResponseBodyAdvice<ProblemDetail> {
 
 	@ExceptionHandler
 	ProblemDetail invalidRequest(MethodArgumentNotValidException ex) {
@@ -138,6 +146,20 @@ class ApiExceptionHandler {
 	@ExceptionHandler
 	ProblemDetail entryNotFound(EntryNotFoundException ex) {
 		return problem(HttpStatus.UNPROCESSABLE_CONTENT, "ENTRY_NOT_FOUND", ex.getMessage());
+	}
+
+	@Override
+	public boolean supports(MethodParameter returnType, Class<? extends HttpMessageConverter<?>> converterType) {
+		return returnType.getParameterType() == ProblemDetail.class;
+	}
+
+	/** Every error names the address that was asked for, without its query. */
+	@Override
+	public ProblemDetail beforeBodyWrite(ProblemDetail problem, MethodParameter returnType, MediaType contentType,
+			Class<? extends HttpMessageConverter<?>> converterType, ServerHttpRequest request,
+			ServerHttpResponse response) {
+		problem.setInstance(URI.create(request.getURI().getRawPath()));
+		return problem;
 	}
 
 	private static ProblemDetail validationFailed(String detail) {

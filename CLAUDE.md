@@ -46,12 +46,13 @@ From `backend/`:
 ./gradlew :ledger-service:test --tests '*MoneyTest.someMethod'             # one method
 ./gradlew :ledger-service:test --tests '*BookJournalEntryIT'               # one acceptance class
 ./gradlew :ledger-service:test --tests '*HexagonalArchitectureTests'       # layer check only, no Docker needed
-./gradlew :ledger-service:bootRun                # start one service (first: docker compose up -d postgres kafka, in the root)
+./gradlew :ledger-service:bootRun                # start one service (first: docker compose up -d postgres kafka keycloak, in the root)
 ./gradlew :ledger-service:bootTestRun            # the same, with its database from Testcontainers
 ```
 
-From the root, `docker compose up --build` starts the whole backend. Only the gateway (:8080), and Postgres (:5432) and Kafka (:9092) on
-loopback, are published to the host.
+From the root, `docker compose up --build` starts the whole backend. Only the gateway (:8080), and Postgres (:5432), Kafka (:9092) and
+Keycloak (:8180) on loopback, are published to the host. Keycloak's setup is `backend/keycloak/ledger-payments-realm.json`.
+Their data is kept in volumes until `docker compose down -v`, which a change to that file or to `backend/postgres/init.sql` needs.
 
 From `frontend/`: `npm run dev` (:5173, proxies `/api` to the gateway), `npm test -- --run`, `npm run build` (type check and production
 build), `npm run format` (Prettier).
@@ -195,12 +196,12 @@ Verify coverage, service boundaries, no AI smells. Update CLAUDE.md or the match
 - UI mockups: https://claude.ai/artifact/BVYhvzwoawfaczHDSnmsDU
 - Architecture decisions: numbered ADRs in `docs/adr/`.
 
-## Status (2026-12-25)
+## Status (2026-12-27)
 
 `docs/specs/open-account.md` is agreed: rules 1 to 7 are implemented (the rule 2 checks that needed bookings are tested with
-`book-journal-entry.md` and `posting-history.md`), except its note from `close-account.md` on the permission check; its other note
-("first open account") is implemented. `docs/specs/close-account.md` is agreed (2026-12-20); rules 1 to 7
-are implemented; the reversal example of its rule 3 is tested in `reverse-journal-entry.md` Rule 4.
+`book-journal-entry.md` and `posting-history.md`), its notes from other specs included; the permission checks are tested in `SignInIT`.
+`docs/specs/close-account.md` is agreed (2026-12-20); rules 1 to 7 are implemented; the reversal example of its rule 3 is tested in
+`reverse-journal-entry.md` Rule 4.
 Opening and closing share one key store, `account_request`, with a `kind`. `docs/specs/book-journal-entry.md` is agreed (2026-12-21); Rules
 1 to 7 are implemented (Rule 2 with its closed-account counter-example; Rule 3 refuses a FEE account below zero too, and its example, a
 reversal that debits FEE, is tested in `reverse-journal-entry.md` Rule 1; Rule 5 claims the caller's request id before it locks, ADR 9;
@@ -217,13 +218,16 @@ Its Rule 2 shows the transfer id as the caller sent it, as text (Q10).
 `docs/specs/publish-journal-entries.md` is agreed (2026-12-25), with Q1 to Q16; Rules 1 to 7 are implemented (Rule 3 with
 one relay at a time, ADR 11).
 `docs/specs/send-transfer.md` is agreed (2026-12-21), for `transfers-service` in Kotlin (ADR 7); none of its rules is implemented, and it
-waits for booking; Q12 (at most 1,000,000.00 per transfer, fee included) was added the same day. Nothing else is built yet. Update this
-section when a spec or rule changes state.
+waits for booking; Q12 (at most 1,000,000.00 per transfer, fee included) was added the same day.
+`docs/specs/sign-in.md` is agreed (2026-12-26), with Q1 to Q14, for `api-gateway`, Keycloak and the permission checks of `ledger-service`;
+Rules 1, 2 and 5 are implemented and tested in `ledger-service` (`SignInIT`), Rules 3 and 4 in both services: each has a `SignInIT`. Rule
+5 checks for transfers only that the permission is in the token, until `transfers-service` is built. Nothing else is built yet.
+Update this section when a spec or rule changes state.
 
-Not in the build yet; add each with the first code that needs it: Resilience4j,
-OpenTelemetry and Jaeger, `integrationTest`, jqwik, WireMock, Toxiproxy, contract tests. `ledger_owner` owns `ledger_db` and runs its migrations;
-`ledger-service` connects as `ledger_app`, and so do the tests (`TestcontainersConfiguration`). A test that starts the whole service also
-imports `KafkaTestcontainersConfiguration`, because the outbox relay runs in it.
+Not in the build yet; add each with the first code that needs it: Resilience4j, OpenTelemetry and Jaeger, `integrationTest`, jqwik, WireMock
+(so far only in `api-gateway`), Toxiproxy, contract tests. `ledger_owner` owns `ledger_db` and runs its migrations; `ledger-service`
+connects as `ledger_app`, and so do the tests (`TestcontainersConfiguration`). A test that starts the whole service also imports
+`KafkaTestcontainersConfiguration`, because the outbox relay runs in it.
 
 Build order:
 

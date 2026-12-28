@@ -4,7 +4,10 @@ import static org.springframework.security.authorization.AuthorityAuthorizationM
 import static org.springframework.security.authorization.AuthorizationManagers.allOf;
 import static org.springframework.security.authorization.AuthorizationManagers.not;
 
+import java.util.Collections;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
@@ -31,8 +34,8 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
  * Two kinds of caller. On {@code /internal/**} another service signs in as itself, not as a customer, and needs the
  * {@code ledger:book} scope (book-journal-entry.md Q11); a bank officer with {@code ledger:admin} may book as well
  * (Q12), but not reverse (reverse-journal-entry.md Rule 7). Everywhere else a request needs a customer token that names the
- * customer by a UUID in its {@code sub} claim. Closing an account also needs the {@code accounts:write} scope, and
- * reading its posting history the {@code accounts:read} scope (posting-history.md Rule 3). A
+ * customer by a UUID in its {@code sub} claim. Opening and closing an account also need the {@code accounts:write} scope,
+ * and reading it or its posting history the {@code accounts:read} scope (sign-in.md Rule 5). A
  * refusal, whether the token is missing or invalid or lacks the scope, goes through {@link ApiExceptionHandler}, so it
  * has the same problem body as every other error.
  */
@@ -40,6 +43,9 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
 class SecurityConfiguration {
 
 	private static final JwtAuthenticationConverter AUTHENTICATION = new JwtAuthenticationConverter();
+
+	private static final Set<String> CUSTOMER_PERMISSIONS = Set.of("SCOPE_accounts:read", "SCOPE_accounts:write",
+			"SCOPE_transfers:read", "SCOPE_transfers:write");
 
 	/** Checked first, so a service's token, whose {@code sub} names the service, never reaches the customer chain. */
 	@Bean
@@ -60,15 +66,18 @@ class SecurityConfiguration {
 
 	/**
 	 * A sign-in with exactly one of the permission to book and the officer's permission. One with both is misconfigured
-	 * and books nothing, so neither permission wins (book-journal-entry.md Q17).
+	 * and books nothing, so neither permission wins (book-journal-entry.md Q17). So is an officer's that is a customer's
+	 * as well (sign-in.md Q14).
 	 */
 	private static boolean isEitherServiceOrOfficer(Authentication caller) {
-		long permissions = caller.getAuthorities()
+		Set<String> permissions = caller.getAuthorities()
 			.stream()
 			.map(GrantedAuthority::getAuthority)
-			.filter(authority -> authority.equals("SCOPE_ledger:book") || authority.equals("SCOPE_ledger:admin"))
-			.count();
-		return permissions == 1;
+			.collect(Collectors.toSet());
+		boolean service = permissions.contains("SCOPE_ledger:book");
+		boolean officer = permissions.contains("SCOPE_ledger:admin");
+		boolean customer = !Collections.disjoint(permissions, CUSTOMER_PERMISSIONS);
+		return service != officer && !(officer && customer);
 	}
 
 	@Bean
@@ -76,12 +85,12 @@ class SecurityConfiguration {
 	SecurityFilterChain customerSecurityFilterChain(HttpSecurity http,
 			@Qualifier("handlerExceptionResolver") HandlerExceptionResolver exceptionResolver) {
 		return statelessBearer(http.authorizeHttpRequests(requests -> requests
-				// Closing cannot be undone, so a read-only sign-in may not do it (close-account.md Rule 2).
-				.requestMatchers(HttpMethod.POST, "/api/v1/accounts/*/close").hasAuthority("SCOPE_accounts:write")
-				// The history needs the permission to read accounts (posting-history.md Rule 3). Every method: Spring
-				// MVC answers HEAD with the GET handler. Reading the account itself does not check it yet; only this
-				// spec asks for it.
-				.requestMatchers("/api/v1/accounts/*/postings").hasAuthority("SCOPE_accounts:read")
+				// A read-only sign-in may not open an account, or close one (close-account.md Q9).
+				.requestMatchers(HttpMethod.POST, "/api/v1/accounts", "/api/v1/accounts/*/close")
+				.hasAuthority("SCOPE_accounts:write")
+				// An account and its history need the permission to read accounts (sign-in.md Q7). Every method: Spring MVC
+				// answers HEAD with the GET handler.
+				.requestMatchers("/api/v1/accounts/*", "/api/v1/accounts/*/postings").hasAuthority("SCOPE_accounts:read")
 				.anyRequest().authenticated()), SecurityConfiguration::requireCustomerId, exceptionResolver);
 	}
 

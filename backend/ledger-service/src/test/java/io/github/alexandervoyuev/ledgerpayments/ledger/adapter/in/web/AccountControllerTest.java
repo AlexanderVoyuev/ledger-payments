@@ -211,6 +211,21 @@ class AccountControllerTest {
 	}
 
 	@Test
+	void refusesToOpenAnAccountWithAReadOnlySignIn() {
+		MvcTestResult response = mvc.post().uri("/api/v1/accounts")
+			.header("Idempotency-Key", "4e7a1c93-b2d8-4f56-8a0e-6c3f9d1b7e25")
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{"currency": "EUR"}""")
+			.with(jwt().jwt(token -> token.subject(ANNA).claim("scope", "accounts:read")))
+			.exchange();
+
+		assertThat(response).hasStatus(403).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+		assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("MISSING_PERMISSION");
+		verifyNoInteractions(openAccount);
+	}
+
+	@Test
 	void refusesToOpenAnAccountWithoutAnIdempotencyKey() {
 		MvcTestResult response = mvc.post().uri("/api/v1/accounts")
 			.contentType(MediaType.APPLICATION_JSON)
@@ -341,6 +356,25 @@ class AccountControllerTest {
 
 		assertThat(response).hasStatus(404).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
 		assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("ACCOUNT_NOT_FOUND");
+	}
+
+	/** Refused before the controller, and by it: every error has the fields that the API description requires. */
+	@Test
+	void namesTheAddressInEveryError() {
+		UUID id = UUID.fromString("b81d5e06-2f7a-4c93-a4e8-60d9c37f1b25");
+		given(getAccount.get(id, UUID.fromString(ANNA))).willReturn(Optional.empty());
+
+		MvcTestResult notSignedIn = mvc.get().uri("/api/v1/accounts/{id}", id).exchange();
+		MvcTestResult unknownAccount = mvc.get().uri("/api/v1/accounts/{id}", id)
+			.with(signedInAs(ANNA))
+			.exchange();
+
+		assertThat(notSignedIn).bodyJson().isStrictlyEqualTo("""
+				{"title": "Unauthorized", "status": 401, "detail": "Sign in to use this API",
+				 "instance": "/api/v1/accounts/b81d5e06-2f7a-4c93-a4e8-60d9c37f1b25", "code": "UNAUTHENTICATED"}""");
+		assertThat(unknownAccount).bodyJson().isStrictlyEqualTo("""
+				{"title": "Not Found", "status": 404, "detail": "Account b81d5e06-2f7a-4c93-a4e8-60d9c37f1b25 was not found",
+				 "instance": "/api/v1/accounts/b81d5e06-2f7a-4c93-a4e8-60d9c37f1b25", "code": "ACCOUNT_NOT_FOUND"}""");
 	}
 
 	@Test

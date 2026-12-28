@@ -1,5 +1,6 @@
 # Full backend:             docker compose up --build
-# For bootRun:              docker compose up -d postgres kafka
+# For bootRun:              docker compose up -d postgres kafka keycloak
+# Start again from nothing: docker compose down -v
 name: ledger-payments
 
 services:
@@ -8,6 +9,8 @@ services:
     environment:
       POSTGRES_PASSWORD: postgres
     volumes:
+      # Kept with Keycloak's customers and Kafka's events: each is worth little without the others.
+      - postgres:/var/lib/postgresql
       - ./backend/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     ports:
       - '127.0.0.1:5432:5432'
@@ -31,8 +34,28 @@ services:
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,HOST:PLAINTEXT,CONTROLLER:PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      # By default it writes to /tmp, which goes with the container.
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      # The outbox counts an event as published once, and does not send it again if Kafka loses it.
+      - kafka:/var/lib/kafka/data
     ports:
       - '127.0.0.1:9092:9092'
+
+  # Customers register and sign in here, so the browser must reach it. Only the import below sets it up: there is no admin.
+  # The import does nothing while the volume has the bank's setup, so after a change to the file: docker compose down -v
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4
+    command: start-dev --import-realm
+    environment:
+      # The address that every token names, whoever asks for it.
+      KC_HOSTNAME: http://localhost:8180
+    volumes:
+      # The customers who registered, or their accounts would lose their owners (sign-in.md Q5).
+      - keycloak:/opt/keycloak/data
+      - ./backend/keycloak/ledger-payments-realm.json:/opt/keycloak/data/import/ledger-payments-realm.json:ro
+    ports:
+      - '127.0.0.1:8180:8080'
 
   # The services publish no ports: from the host they are reachable only through the gateway.
   ledger-service:
@@ -43,6 +66,8 @@ services:
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/ledger_db
       SPRING_KAFKA_BOOTSTRAPSERVERS: kafka:19092
+      # Tokens name localhost, which is another place inside this container, so the keys are read from here.
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI: http://keycloak:8080/realms/ledger-payments/protocol/openid-connect/certs
     # Not on kafka: the ledger books while Kafka is down, and publishes later.
     depends_on:
       postgres:
@@ -67,8 +92,15 @@ services:
     environment:
       GATEWAY_LEDGERSERVICEURL: http://ledger-service:8081
       GATEWAY_TRANSFERSSERVICEURL: http://transfers-service:8082
+      # As for ledger-service.
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI: http://keycloak:8080/realms/ledger-payments/protocol/openid-connect/certs
     ports:
       - '8080:8080'
     depends_on:
       - ledger-service
       - transfers-service
+
+volumes:
+  postgres:
+  kafka:
+  keycloak:

@@ -134,5 +134,8 @@ E1: Anna −50.50, John +50.00, FEE +0.50. Anna then holds 49.50 EUR, John 50.00
   `transfers-service`, which checks the officer's permission there, so the transfer becomes REVERSED together with its money.
   `web-rules.md` said "Reversals need `ledger:admin`" without naming the service, and now does. Rejected: the officer directly at the
   ledger, alone or as well (`transfers-service` would not know, and T1 would stay COMPLETED with its money returned).
+- Note from `sign-in.md` (Q14, 2026-12-27): `transfers-service` must refuse a request for a reversal, as "missing permission", from a
+  sign-in with the officer's permission and any permission of a customer. Otherwise a customer who got the officer's role by mistake could
+  have their own transfers reversed.
 - Decided (Q11, 2026-12-23): the ledger keeps the calling service and T1, not who asked for the reversal or why. `transfers-service` keeps the
   officer and the reason on the transfer, in its own reversal story. Rejected: a required reason on the entry, text the ledger never uses.
