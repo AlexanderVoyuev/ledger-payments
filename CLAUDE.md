@@ -197,7 +197,7 @@ Verify coverage, service boundaries, no AI smells. Update CLAUDE.md or the match
 - UI mockups: https://claude.ai/artifact/BVYhvzwoawfaczHDSnmsDU
 - Architecture decisions: numbered ADRs in `docs/adr/`.
 
-## Status (2026-12-27)
+## Status (2026-12-28)
 
 `docs/specs/open-account.md` is agreed: rules 1 to 7 are implemented (the rule 2 checks that needed bookings are tested with
 `book-journal-entry.md` and `posting-history.md`), its notes from other specs included; the permission checks are tested in `SignInIT`.
@@ -220,6 +220,9 @@ Its Rule 2 shows the transfer id as the caller sent it, as text (Q10).
 one relay at a time, ADR 11).
 `docs/specs/send-transfer.md` is agreed (2026-12-21), for `transfers-service` in Kotlin (ADR 7); none of its rules is implemented, and it
 waits for booking; Q12 (at most 1,000,000.00 per transfer, fee included) was added the same day.
+`docs/specs/reverse-transfer.md` is agreed (2026-12-28), with Q1 to Q8, for `transfers-service`; none of its rules is implemented, and it
+waits for `send-transfer.md`. Its Q1 lets a bank officer look up a single transfer, and its Q6 keeps a transfer COMPLETED while its
+reversal, a record of its own, is pending.
 `docs/specs/sign-in.md` is agreed (2026-12-26), with Q1 to Q18, for `api-gateway`, Keycloak and the permission checks of `ledger-service`;
 Rules 1, 2 and 5 are implemented and tested in `ledger-service` (`SignInIT`), Rules 3, 4, 6 and 7 in both services: each has a `SignInIT`.
 Rule 5 checks for transfers only that the permission is in the token, until `transfers-service` is built, and the counter-example of Rule 6
