@@ -18,13 +18,23 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.cloud.gateway.server.mvc.config.GatewayMvcProperties;
+import org.springframework.cloud.gateway.server.mvc.config.RouteProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
-/** Runs the gateway against stub services that answer with their own name and the path they received. */
+/**
+ * Runs the gateway against stub services that answer with their own name and the path they received. Every request is signed
+ * in; {@code SignInIT} covers those that are not.
+ */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
 class GatewayRoutesTests {
 
@@ -68,6 +78,18 @@ class GatewayRoutesTests {
 		assertThat(get(path).statusCode()).isEqualTo(404);
 	}
 
+	/** The token check covers /api/v1 only, so a route anywhere else would be open to everyone. */
+	@Test
+	void hasNoRouteOutsideTheAddressesThatNeedASignIn(@Autowired GatewayMvcProperties gateway) {
+		assertThat(gateway.getRoutes()).extracting(RouteProperties::getId).containsExactly("accounts", "transfers");
+		assertThat(gateway.getRoutes()).allSatisfy(route -> assertThat(route.getPredicates())
+				.filteredOn(predicate -> predicate.getName().equals("Path"))
+				.singleElement()
+				.satisfies(path -> assertThat(path.getArgs().values())
+						.isNotEmpty()
+						.allSatisfy(address -> assertThat(address).startsWith("/api/v1/"))));
+	}
+
 	@Test
 	void givesUpOnAServiceThatDoesNotAnswer() throws Exception {
 		long start = System.nanoTime();
@@ -79,8 +101,21 @@ class GatewayRoutesTests {
 	}
 
 	private HttpResponse<String> get(String path) throws IOException, InterruptedException {
-		HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).build();
+		HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+				.header("Authorization", "Bearer a-valid-token")
+				.build();
 		return client.send(request, HttpResponse.BodyHandlers.ofString());
+	}
+
+	/** Routing does not depend on who signed the token, so no identity provider runs here. */
+	@TestConfiguration(proxyBeanMethods = false)
+	static class EveryTokenIsValid {
+
+		@Bean
+		JwtDecoder jwtDecoder() {
+			return token -> Jwt.withTokenValue(token).header("alg", "none").subject("anna").build();
+		}
+
 	}
 
 	private static String url(HttpServer server) {

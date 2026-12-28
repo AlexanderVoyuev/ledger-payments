@@ -7,6 +7,14 @@ spring:
   threads:
     virtual:
       enabled: true
+  # Keycloak, as customers reach it: every token names this address (sign-in.md Q1). A token must also be meant for our API,
+  # not for another application that uses the same Keycloak (Rule 3).
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: http://localhost:8180/realms/ledger-payments
+          audiences: ledger-payments
   http:
     clients:
       connect-timeout: 500ms
