@@ -51,8 +51,9 @@ From `backend/`:
 ```
 
 From the root, `docker compose up --build` starts the whole backend. Only the gateway (:8080), and Postgres (:5432), Kafka (:9092) and
-Keycloak (:8180) on loopback, are published to the host. Keycloak's setup is `backend/keycloak/ledger-payments-realm.json`.
-Their data is kept in volumes until `docker compose down -v`, which a change to that file or to `backend/postgres/init.sql` needs.
+Keycloak (:8180) on loopback, are published to the host. Keycloak's setup is `backend/keycloak/ledger-payments-realm.json`, and its pages
+differ from Keycloak's own only by `backend/keycloak/themes`. Their data is kept in volumes until `docker compose down -v`, which a change
+to the setup file or to `backend/postgres/init.sql` needs.
 
 From `frontend/`: `npm run dev` (:5173, proxies `/api` to the gateway), `npm test -- --run`, `npm run build` (type check and production
 build), `npm run format` (Prettier).
@@ -219,9 +220,10 @@ Its Rule 2 shows the transfer id as the caller sent it, as text (Q10).
 one relay at a time, ADR 11).
 `docs/specs/send-transfer.md` is agreed (2026-12-21), for `transfers-service` in Kotlin (ADR 7); none of its rules is implemented, and it
 waits for booking; Q12 (at most 1,000,000.00 per transfer, fee included) was added the same day.
-`docs/specs/sign-in.md` is agreed (2026-12-26), with Q1 to Q14, for `api-gateway`, Keycloak and the permission checks of `ledger-service`;
-Rules 1, 2 and 5 are implemented and tested in `ledger-service` (`SignInIT`), Rules 3 and 4 in both services: each has a `SignInIT`. Rule
-5 checks for transfers only that the permission is in the token, until `transfers-service` is built. Nothing else is built yet.
+`docs/specs/sign-in.md` is agreed (2026-12-26), with Q1 to Q18, for `api-gateway`, Keycloak and the permission checks of `ledger-service`;
+Rules 1, 2 and 5 are implemented and tested in `ledger-service` (`SignInIT`), Rules 3, 4, 6 and 7 in both services: each has a `SignInIT`.
+Rule 5 checks for transfers only that the permission is in the token, until `transfers-service` is built, and the counter-example of Rule 6
+with a PENDING transfer and the example of Rule 7 wait for it. Nothing else is built yet.
 Update this section when a spec or rule changes state.
 
 Not in the build yet; add each with the first code that needs it: Resilience4j, OpenTelemetry and Jaeger, `integrationTest`, jqwik, WireMock

@@ -9,7 +9,9 @@ import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
@@ -17,21 +19,28 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
 import java.security.Signature;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
+import io.github.alexandervoyuev.ledgerpayments.gateway.ApiGatewayApplication;
 import io.github.alexandervoyuev.ledgerpayments.gateway.KeycloakTestcontainersConfiguration;
 import io.github.alexandervoyuev.ledgerpayments.gateway.KeycloakTestcontainersConfiguration.KeycloakContainer;
 import org.junit.jupiter.api.AfterAll;
@@ -39,6 +48,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -192,38 +202,6 @@ class SignInIT {
             SERVICES.verify(0, anyRequestedFor(anyUrl()));
         }
 
-        private static String accountThatTheLedgerWouldShow() {
-            String account = "/api/v1/accounts/" + UUID.randomUUID();
-            SERVICES.stubFor(get(urlEqualTo(account)).willReturn(okJson("""
-                    {"answeredBy": "ledger-service"}""")));
-            return account;
-        }
-
-        private void assertPassedOn(String token) {
-            String account = accountThatTheLedgerWouldShow();
-
-            MvcTestResult response = ask(account, token);
-
-            assertThat(response).hasStatus(200);
-            assertThat(body(response).path("answeredBy").asString()).isEqualTo("ledger-service");
-            SERVICES.verify(1, getRequestedFor(urlEqualTo(account)));
-        }
-
-        /** The same answer for every reason, and the same as the ledger's own: it does not say which check failed. */
-        private void assertRefusedAsNotSignedIn(String token) {
-            String account = accountThatTheLedgerWouldShow();
-
-            MvcTestResult response = ask(account, token);
-
-            assertThat(response).hasStatus(401);
-            assertThat(response).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
-            assertThat(body(response)).isEqualTo(json.readTree("""
-                    {"title": "Unauthorized", "status": 401, "detail": "Sign in to use this API", "instance": "%s",
-                     "code": "UNAUTHENTICATED"}""".formatted(account)));
-            assertThat(response).doesNotContainHeader(HttpHeaders.WWW_AUTHENTICATE);
-            SERVICES.verify(0, getRequestedFor(urlEqualTo(account)));
-        }
-
     }
 
     @Nested
@@ -249,6 +227,177 @@ class SignInIT {
                     .withHeader(HttpHeaders.AUTHORIZATION, equalTo("Bearer " + annas)));
         }
 
+    }
+
+    /** The rest of this rule is tested in {@code ledger-service}. */
+    @Nested
+    @DisplayName("Rule 6: Must end a sign-in after a limited time")
+    class Rule6 {
+
+        // A token says itself how long it is valid, so for the gateway a copied token is one like any other: 4 minutes old, and 5 and
+        // a half.
+        @Test
+        @DisplayName("Counter-example: The one where someone copied Anna's token before she signed out. It works until it expires, at "
+                + "most 5 minutes later, because services check a token without asking the identity provider.")
+        void letsACopiedTokenThroughUntilItExpires() {
+            KeyPair key = newKey();
+            String keyId = keycloak.publish(key);
+            JsonNode claims = claims(annasToken(WEB_UI, WEB_UI_ADDRESS));
+            Instant now = Instant.now();
+
+            assertPassedOn(sign(claims, now.minusSeconds(240), now.plusSeconds(60), keyId, key));
+            assertRefusedAsNotSignedIn(sign(claims, now.minusSeconds(330), now.minusSeconds(30), keyId, key));
+        }
+
+    }
+
+    /** The gateway's part; the rest of this rule is tested in {@code ledger-service}. */
+    @Nested
+    @DisplayName("Rule 7: Must keep working for signed-in customers while the identity provider is down")
+    class Rule7 {
+
+        @ParameterizedTest(name = "{0}: {1}")
+        @CsvSource(delimiter = '|', textBlock = """
+                # identity provider is down, and ...                         | outcome
+                Anna is signed in, and her token is still valid             | served as usual
+                the gateway or a service restarts and cannot check any token | it starts; Anna is told to try again later (Q10), and is served once the identity provider is back
+                """)
+        void keepsWorkingWhileTheIdentityProviderIsDown(String and, String outcome, @TempDir Path directory) {
+            String token = annasToken(WEB_UI, WEB_UI_ADDRESS);
+            switch (and) {
+                case "Anna is signed in, and her token is still valid" -> {
+                    assertPassedOn(token);
+                    keycloak.whileDown(() -> assertPassedOn(token));
+                }
+                case "the gateway or a service restarts and cannot check any token" ->
+                    isServedByARestartedGatewayOnceItIsBack(token, directory.resolve("copy.log"));
+                default -> throw new IllegalArgumentException(and);
+            }
+        }
+
+        private void isServedByARestartedGatewayOnceItIsBack(String token, Path log) {
+            String account = accountThatTheLedgerWouldShow();
+            AtomicReference<Process> copy = new AtomicReference<>();
+            try {
+                keycloak.whileDown(() -> {
+                    copy.set(startCopy(log));
+                    HttpResponse<String> refused = askCopy(portOf(log), account, token);
+                    assertThat(refused.statusCode()).as(refused.body()).isEqualTo(503);
+                    assertThat(json.readTree(refused.body()).path("code").asString()).isEqualTo("TEMPORARILY_UNAVAILABLE");
+                    SERVICES.verify(0, getRequestedFor(urlEqualTo(account)));
+                });
+
+                HttpResponse<String> served = askCopy(portOf(log), account, token);
+                assertThat(served.statusCode()).as(served.body()).isEqualTo(200);
+                assertThat(json.readTree(served.body()).path("answeredBy").asString()).isEqualTo("ledger-service");
+            }
+            finally {
+                stop(copy.get());
+            }
+        }
+
+        /**
+         * Runs the service as deployed, without the test classes. Where the keys are comes from its own settings, as for bootRun;
+         * Docker Compose only names another address for them.
+         */
+        private Process startCopy(Path log) {
+            String classpath = Arrays.stream(System.getProperty("java.class.path").split(File.pathSeparator))
+                    .filter(entry -> !entry.contains("classes/java/test") && !entry.contains("resources/test"))
+                    .collect(Collectors.joining(File.pathSeparator));
+            ProcessBuilder builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-cp",
+                    classpath, ApiGatewayApplication.class.getName(), "--server.port=0",
+                    "--gateway.ledger-service-url=" + SERVICES.baseUrl(),
+                    "--spring.security.oauth2.resourceserver.jwt.issuer-uri=" + keycloak.realmUrl())
+                    .redirectErrorStream(true).redirectOutput(log.toFile());
+            Process copy = start(builder);
+            await().atMost(Duration.ofSeconds(60)).until(() -> {
+                assertThat(copy.isAlive()).as(() -> read(log)).isTrue();
+                return read(log).contains("Started ApiGatewayApplication");
+            });
+            return copy;
+        }
+
+        private static Process start(ProcessBuilder builder) {
+            try {
+                return builder.start();
+            }
+            catch (IOException ex) {
+                throw new UncheckedIOException(ex);
+            }
+        }
+
+        private static int portOf(Path log) {
+            Matcher started = Pattern.compile("Tomcat started on port (\\d+)").matcher(read(log));
+            assertThat(started.find()).isTrue();
+            return Integer.parseInt(started.group(1));
+        }
+
+        private static String read(Path log) {
+            try {
+                return Files.readString(log);
+            }
+            catch (IOException ex) {
+                throw new UncheckedIOException(ex);
+            }
+        }
+
+        /** What the copy answers to someone with this token. */
+        private static HttpResponse<String> askCopy(int port, String path, String token) {
+            HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token).timeout(Duration.ofSeconds(10)).build();
+            try (HttpClient client = HttpClient.newHttpClient()) {
+                return client.send(request, HttpResponse.BodyHandlers.ofString());
+            }
+            catch (HttpTimeoutException ex) {
+                throw new AssertionError("No answer within 10 seconds to " + path, ex);
+            }
+            catch (IOException ex) {
+                throw new UncheckedIOException(ex);
+            }
+            catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(ex);
+            }
+        }
+
+        private static void stop(Process copy) {
+            if (copy != null) {
+                copy.destroyForcibly();
+            }
+        }
+
+    }
+
+    private static String accountThatTheLedgerWouldShow() {
+        String account = "/api/v1/accounts/" + UUID.randomUUID();
+        SERVICES.stubFor(get(urlEqualTo(account)).willReturn(okJson("""
+                {"answeredBy": "ledger-service"}""")));
+        return account;
+    }
+
+    private void assertPassedOn(String token) {
+        String account = accountThatTheLedgerWouldShow();
+
+        MvcTestResult response = ask(account, token);
+
+        assertThat(response).hasStatus(200);
+        assertThat(body(response).path("answeredBy").asString()).isEqualTo("ledger-service");
+        SERVICES.verify(1, getRequestedFor(urlEqualTo(account)));
+    }
+
+    /** The same answer for every reason, and the same as the ledger's own: it does not say which check failed. */
+    private void assertRefusedAsNotSignedIn(String token) {
+        String account = accountThatTheLedgerWouldShow();
+
+        MvcTestResult response = ask(account, token);
+
+        assertThat(response).hasStatus(401);
+        assertThat(response).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+        assertThat(body(response)).isEqualTo(json.readTree("""
+                {"title": "Unauthorized", "status": 401, "detail": "Sign in to use this API", "instance": "%s",
+                 "code": "UNAUTHENTICATED"}""".formatted(account)));
+        assertThat(response).doesNotContainHeader(HttpHeaders.WWW_AUTHENTICATE);
+        SERVICES.verify(0, getRequestedFor(urlEqualTo(account)));
     }
 
     private MvcTestResult ask(String path, String token) {

@@ -54,6 +54,7 @@ services:
       # The customers who registered, or their accounts would lose their owners (sign-in.md Q5).
       - keycloak:/opt/keycloak/data
       - ./backend/keycloak/ledger-payments-realm.json:/opt/keycloak/data/import/ledger-payments-realm.json:ro
+      - ./backend/keycloak/themes/ledger-payments:/opt/keycloak/themes/ledger-payments:ro
     ports:
       - '127.0.0.1:8180:8080'
 

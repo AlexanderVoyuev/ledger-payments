@@ -36,7 +36,7 @@ Each feature starts as a spec with rules and examples, and its acceptance tests 
 | [Reverse a journal entry](docs/specs/reverse-journal-entry.md) | `ledger-service` | implemented |
 | [Publish journal entries](docs/specs/publish-journal-entries.md) | `ledger-service` | implemented |
 | [Send a transfer](docs/specs/send-transfer.md) | `transfers-service` | agreed, not implemented |
-| [Sign in](docs/specs/sign-in.md) | `api-gateway` | in progress: rules 1 to 5 of 7 |
+| [Sign in](docs/specs/sign-in.md) | `api-gateway` | implemented, except two examples that wait for `transfers-service` |
 
 Next: the ledger's concurrency and property tests, then transfers with fee, idempotency and recovery after a timeout, then
 the UI.

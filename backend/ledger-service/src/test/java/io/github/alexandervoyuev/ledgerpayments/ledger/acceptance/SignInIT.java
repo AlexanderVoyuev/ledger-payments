@@ -1,7 +1,10 @@
 package io.github.alexandervoyuev.ledgerpayments.ledger.acceptance;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.awaitility.Awaitility.await;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
@@ -9,14 +12,21 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -26,11 +36,14 @@ import io.github.alexandervoyuev.ledgerpayments.ledger.KafkaTestcontainersConfig
 import io.github.alexandervoyuev.ledgerpayments.ledger.KeycloakTestcontainersConfiguration;
 import io.github.alexandervoyuev.ledgerpayments.ledger.KeycloakTestcontainersConfiguration.KeycloakContainer;
 import io.github.alexandervoyuev.ledgerpayments.ledger.LedgerInvariants;
+import io.github.alexandervoyuev.ledgerpayments.ledger.LedgerServiceApplication;
 import io.github.alexandervoyuev.ledgerpayments.ledger.TestcontainersConfiguration;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -44,6 +57,8 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import org.springframework.web.util.HtmlUtils;
 import org.springframework.web.util.UriComponentsBuilder;
+import org.testcontainers.kafka.KafkaContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -193,7 +208,7 @@ class SignInIT {
                 case "Anna changes her password" -> {
                     String email = newEmail("anna");
                     String anna = openFundedAccount(email);
-                    changePassword(email, "another-horse-battery-2");
+                    changePassword(new Browser(), email, "another-horse-battery-2");
                     assertThat(balance(tokenFor(signIn(email, "another-horse-battery-2", "openid")), anna)).isEqualTo(10000L);
                 }
                 case "`transfers-service` gets a new password of its own" ->
@@ -284,24 +299,8 @@ class SignInIT {
         }
 
         private void changeEmail(String email, String newEmail) {
-            Page changed = changeOnItsPage("UPDATE_PROFILE", email, "Email", Map.of("email", newEmail));
+            Page changed = changeOnItsPage(new Browser(), "UPDATE_PROFILE", email, "Email", Map.of("email", newEmail));
             assertThat(changed.isBackAtTheBank()).as("changed the email: %s", changed.text()).isTrue();
-        }
-
-        private void changePassword(String email, String newPassword) {
-            Page changed = changeOnItsPage("UPDATE_PASSWORD", email, "New Password",
-                    Map.of("password-new", newPassword, "password-confirm", newPassword));
-            assertThat(changed.isBackAtTheBank()).as("changed the password: %s", changed.text()).isTrue();
-        }
-
-        /** The identity provider's own page for a change, which a customer reaches by signing in. */
-        private Page changeOnItsPage(String action, String email, String field, Map<String, String> values) {
-            Browser browser = new Browser();
-            URI address = UriComponentsBuilder.fromUri(signInAddress(WEB_UI, "openid", "login")).queryParam("kc_action", action)
-                    .build(true).toUri();
-            Page form = browser.submit(browser.open(address), Map.of("username", email, "password", PASSWORD));
-            assertThat(form.text()).as("the page for the change").contains(field);
-            return browser.submit(form, values);
         }
 
     }
@@ -563,6 +562,326 @@ class SignInIT {
 
     }
 
+    // The counter-example with the PENDING transfer belongs to transfers-service, which is not built yet.
+    @Nested
+    @DisplayName("Rule 6: Must end a sign-in after a limited time")
+    class Rule6 {
+
+        @AfterEach
+        void setTheClockRight() {
+            keycloak.moveClock(Duration.ZERO);
+        }
+
+        @ParameterizedTest(name = "{0}: {1}")
+        @CsvSource(delimiter = '|', textBlock = """
+                # when                                                            | outcome
+                Anna uses the bank for 20 minutes without a break                 | she stays signed in, and never types her password again
+                Anna does nothing for 29 minutes, then goes on                    | she is still signed in
+                Anna does nothing for 31 minutes, then goes on                    | she must sign in again
+                Anna has been signed in for more than 10 hours, whatever she did  | she must sign in again
+                Anna signs out                                                    | she must sign in again; no new token is issued
+                """)
+        void endsASignInAfterALimitedTime(String when, String outcome) {
+            String email = newEmail("anna");
+            register(email);
+            SignedIn anna = signInAndStay(email);
+            switch (when) {
+                case "Anna uses the bank for 20 minutes without a break" ->
+                    assertIsStillSignedIn(usesTheBank(anna, Duration.ofMinutes(4), Duration.ofMinutes(20)));
+                case "Anna does nothing for 29 minutes, then goes on" -> {
+                    keycloak.moveClock(Duration.ofMinutes(29));
+                    assertIsStillSignedIn(anna);
+                }
+                case "Anna does nothing for 31 minutes, then goes on" -> {
+                    keycloak.moveClock(Duration.ofMinutes(31));
+                    assertMustSignInAgain(anna);
+                }
+                case "Anna has been signed in for more than 10 hours, whatever she did" -> {
+                    SignedIn afterAlmostTenHours = usesTheBank(anna, Duration.ofMinutes(23), Duration.ofMinutes(598));
+                    keycloak.moveClock(Duration.ofMinutes(601));
+                    assertMustSignInAgain(afterAlmostTenHours);
+                }
+                case "Anna signs out" -> {
+                    signOut(anna);
+                    assertMustSignInAgain(anna);
+                }
+                default -> throw new IllegalArgumentException(when);
+            }
+        }
+
+        // Anna and the thief send the same request, so one test covers both orders. Time passes as it does in the UI, because the
+        // identity provider counts in whole seconds (Q16).
+        @Test
+        @DisplayName("The one where someone copied Anna's refresh token too, which the UI renews her sign-in with. It works only once: "
+                + "whoever uses it second, Anna or the thief, is refused, and neither of them gets a new token any more. Anna's browser "
+                + "is let in again without a password, and what was copied stays worthless.")
+        void letsARefreshTokenWorkOnlyOnce() {
+            String email = newEmail("anna");
+            register(email);
+            SignedIn copied = signInAndStay(email);
+
+            keycloak.moveClock(Duration.ofMinutes(4));
+            HttpResponse<String> firstUse = renew(copied);
+            assertThat(firstUse.statusCode()).as("the first use: %s", firstUse.body()).isEqualTo(200);
+            SignedIn renewedByTheFirst = new SignedIn(copied.browser(), json.readTree(firstUse.body()));
+
+            keycloak.moveClock(Duration.ofMinutes(5));
+            assertGetsNoNewToken(copied);
+            assertGetsNoNewToken(renewedByTheFirst);
+
+            SignedIn annaAgain = new SignedIn(copied.browser(), tokensFor(WEB_UI, openWithoutAPassword(copied)));
+            openEurAccount(annaAgain.token());
+            assertGetsNoNewToken(copied);
+            assertGetsNoNewToken(renewedByTheFirst);
+            assertIsStillSignedIn(annaAgain);
+        }
+
+        @Test
+        @DisplayName("The one where Anna changes her password because someone else knows it and is signed in with it. They must sign in "
+                + "again, and the old password no longer lets them in. Anna stays signed in where she changed it.")
+        void endsEveryOtherSignInWithANewPassword() {
+            String email = newEmail("anna");
+            register(email);
+            SignedIn someoneElse = signInAndStay(email);
+            Browser annas = new Browser();
+
+            SignedIn anna = new SignedIn(annas, tokensFor(WEB_UI, changePassword(annas, email, "another-horse-battery-2")));
+
+            assertMustSignInAgain(someoneElse);
+            assertThat(signIn(email, PASSWORD, "openid").text()).contains("Invalid username or password.");
+            assertIsStillSignedIn(anna);
+        }
+
+        // The ledger's clock cannot move, so Anna signs in earlier by the identity provider's clock: 4 minutes ago, and 5 and a half.
+        @Test
+        @DisplayName("Counter-example: The one where someone copied Anna's token before she signed out. It works until it expires, at "
+                + "most 5 minutes later, because services check a token without asking the identity provider.")
+        void letsACopiedTokenWorkUntilItExpires() {
+            String email = newEmail("anna");
+            register(email);
+            String account = openEurAccount(signInAndStay(email).token()).required("id").asString();
+            keycloak.moveClock(Duration.ofMinutes(-4));
+            SignedIn fourMinutesAgo = signInAndStay(email);
+            keycloak.moveClock(Duration.ofSeconds(-330));
+            SignedIn fiveAndAHalfMinutesAgo = signInAndStay(email);
+            keycloak.moveClock(Duration.ZERO);
+            signOut(fourMinutesAgo);
+            signOut(fiveAndAHalfMinutesAgo);
+
+            assertThat(balance(fourMinutesAgo.token(), account)).isEqualTo(0L);
+            MvcTestResult expired = requestAccount(fiveAndAHalfMinutesAgo.token(), account);
+            assertThat(expired).hasStatus(401);
+            assertThat(body(expired).path("code").asString()).isEqualTo("UNAUTHENTICATED");
+        }
+
+        /** The UI gets a new token this often, and shows her accounts with it. Nobody types a password. */
+        private SignedIn usesTheBank(SignedIn anna, Duration pause, Duration total) {
+            String account = openEurAccount(anna.token()).required("id").asString();
+            SignedIn now = anna;
+            for (Duration time = pause; time.compareTo(total) <= 0; time = time.plus(pause)) {
+                keycloak.moveClock(time);
+                HttpResponse<String> renewed = renew(now);
+                assertThat(renewed.statusCode()).as("renewed after %s: %s", time, renewed.body()).isEqualTo(200);
+                now = new SignedIn(anna.browser(), json.readTree(renewed.body()));
+                assertThat(balance(now.token(), account)).isEqualTo(0L);
+            }
+            return now;
+        }
+
+        private void signOut(SignedIn anna) {
+            Page signedOut = anna.browser().open(UriComponentsBuilder
+                    .fromUriString(keycloak.realmUrl() + "/protocol/openid-connect/logout")
+                    .queryParam("id_token_hint", anna.tokens().required("id_token").asString()).build(true).toUri());
+            assertThat(signedOut.text()).contains("You are logged out");
+        }
+
+        /** The UI gets a new token, and the identity provider lets her browser in without its page. */
+        private void assertIsStillSignedIn(SignedIn anna) {
+            HttpResponse<String> renewed = renew(anna);
+            assertThat(renewed.statusCode()).as("a new token: %s", renewed.body()).isEqualTo(200);
+            openEurAccount(json.readTree(renewed.body()).required("access_token").asString());
+            assertThat(openWithoutAPassword(anna).parameter("code")).as("let in without a password").isNotBlank();
+        }
+
+        private void assertMustSignInAgain(SignedIn anna) {
+            assertGetsNoNewToken(anna);
+            assertThat(openWithoutAPassword(anna).parameter("error")).isEqualTo("login_required");
+        }
+
+        private void assertGetsNoNewToken(SignedIn anna) {
+            HttpResponse<String> renewed = renew(anna);
+            assertThat(renewed.statusCode()).as("a new token").isEqualTo(400);
+            assertThat(json.readTree(renewed.body()).path("error").asString()).isEqualTo("invalid_grant");
+        }
+
+    }
+
+    // The example with a transfer belongs to transfers-service, which is not built yet.
+    @Nested
+    @DisplayName("Rule 7: Must keep working for signed-in customers while the identity provider is down")
+    class Rule7 {
+
+        private final PostgreSQLContainer postgres;
+
+        private final KafkaContainer kafka;
+
+        Rule7(@Autowired PostgreSQLContainer postgres, @Autowired KafkaContainer kafka) {
+            this.postgres = postgres;
+            this.kafka = kafka;
+        }
+
+        @AfterEach
+        void setTheClockRight() {
+            keycloak.moveClock(Duration.ZERO);
+        }
+
+        @ParameterizedTest(name = "{0}: {1}")
+        @CsvSource(delimiter = '|', textBlock = """
+                # identity provider is down, and ...                         | outcome
+                Anna wants to sign in                                       | not possible until it is back
+                Anna is signed in, and her token is still valid             | served as usual
+                Anna's token expires                                        | she must wait until it is back
+                the gateway or a service restarts and cannot check any token | it starts; Anna is told to try again later (Q10), and is served once the identity provider is back
+                """)
+        void keepsWorkingWhileTheIdentityProviderIsDown(String and, String outcome, @TempDir Path directory) {
+            String email = newEmail("anna");
+            register(email);
+            switch (and) {
+                case "Anna wants to sign in" -> {
+                    keycloak.whileDown(() -> assertDoesNotAnswer(HttpRequest.newBuilder(signInAddress(WEB_UI, "openid", "login"))));
+                    openEurAccount(signInAndStay(email).token());
+                }
+                case "Anna is signed in, and her token is still valid" -> {
+                    String token = signInAndStay(email).token();
+                    keycloak.whileDown(() -> openEurAccount(token));
+                }
+                case "Anna's token expires" -> waitsForANewToken(email);
+                case "the gateway or a service restarts and cannot check any token" ->
+                    isServedByARestartedServiceOnceItIsBack(email, directory.resolve("copy.log"));
+                default -> throw new IllegalArgumentException(and);
+            }
+        }
+
+        /** She signed in five and a half minutes ago, by the identity provider's clock. The ledger's cannot move. */
+        private void waitsForANewToken(String email) {
+            String account = openEurAccount(signInAndStay(email).token()).required("id").asString();
+            keycloak.moveClock(Duration.ofSeconds(-330));
+            SignedIn anna = signInAndStay(email);
+            keycloak.moveClock(Duration.ZERO);
+
+            keycloak.whileDown(() -> {
+                MvcTestResult expired = requestAccount(anna.token(), account);
+                assertThat(expired).hasStatus(401);
+                assertThat(body(expired).path("code").asString()).isEqualTo("UNAUTHENTICATED");
+                assertDoesNotAnswer(renewal(anna));
+            });
+
+            // That renewal may have used up her refresh token (Q16), so her browser asks again, without a password.
+            String token = tokensFor(WEB_UI, openWithoutAPassword(anna)).required("access_token").asString();
+            assertThat(balance(token, account)).isEqualTo(0L);
+        }
+
+        private void isServedByARestartedServiceOnceItIsBack(String email, Path log) {
+            String token = signInAndStay(email).token();
+            String account = "/api/v1/accounts/" + openEurAccount(token).required("id").asString();
+            AtomicReference<Process> copy = new AtomicReference<>();
+            try {
+                keycloak.whileDown(() -> {
+                    copy.set(startCopy(log));
+                    HttpResponse<String> refused = askCopy(portOf(log), account, token);
+                    assertThat(refused.statusCode()).as(refused.body()).isEqualTo(503);
+                    assertThat(json.readTree(refused.body()).path("code").asString()).isEqualTo("TEMPORARILY_UNAVAILABLE");
+                });
+
+                HttpResponse<String> served = askCopy(portOf(log), account, token);
+                assertThat(served.statusCode()).as(served.body()).isEqualTo(200);
+                assertThat(json.readTree(served.body()).required("ledgerBalanceMinor").longValue()).isEqualTo(0L);
+            }
+            finally {
+                stop(copy.get());
+            }
+        }
+
+        private void assertDoesNotAnswer(HttpRequest.Builder request) {
+            try (HttpClient client = HttpClient.newHttpClient()) {
+                assertThatExceptionOfType(HttpTimeoutException.class).isThrownBy(() -> client
+                        .send(request.timeout(Duration.ofSeconds(2)).build(), HttpResponse.BodyHandlers.ofString()));
+            }
+        }
+
+        /**
+         * Runs the service as deployed, without the test classes. Where the keys are comes from its own settings, as for bootRun;
+         * Docker Compose only names another address for them.
+         */
+        private Process startCopy(Path log) {
+            String classpath = Arrays.stream(System.getProperty("java.class.path").split(File.pathSeparator))
+                    .filter(entry -> !entry.contains("classes/java/test") && !entry.contains("resources/test"))
+                    .collect(Collectors.joining(File.pathSeparator));
+            ProcessBuilder builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-cp",
+                    classpath, LedgerServiceApplication.class.getName(), "--server.port=0",
+                    "--spring.datasource.url=" + postgres.getJdbcUrl(), "--spring.flyway.enabled=false",
+                    "--spring.kafka.bootstrap-servers=" + kafka.getBootstrapServers(),
+                    "--spring.security.oauth2.resourceserver.jwt.issuer-uri=" + keycloak.realmUrl())
+                    .redirectErrorStream(true).redirectOutput(log.toFile());
+            Process copy = start(builder);
+            await().atMost(Duration.ofSeconds(60)).until(() -> {
+                assertThat(copy.isAlive()).as(() -> read(log)).isTrue();
+                return read(log).contains("Started LedgerServiceApplication");
+            });
+            return copy;
+        }
+
+        private static Process start(ProcessBuilder builder) {
+            try {
+                return builder.start();
+            }
+            catch (IOException ex) {
+                throw new UncheckedIOException(ex);
+            }
+        }
+
+        private static int portOf(Path log) {
+            Matcher started = Pattern.compile("Tomcat started on port (\\d+)").matcher(read(log));
+            assertThat(started.find()).isTrue();
+            return Integer.parseInt(started.group(1));
+        }
+
+        private static String read(Path log) {
+            try {
+                return Files.readString(log);
+            }
+            catch (IOException ex) {
+                throw new UncheckedIOException(ex);
+            }
+        }
+
+        /** What the copy answers to someone with this token. */
+        private static HttpResponse<String> askCopy(int port, String path, String token) {
+            HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token).timeout(Duration.ofSeconds(10)).build();
+            try (HttpClient client = HttpClient.newHttpClient()) {
+                return client.send(request, HttpResponse.BodyHandlers.ofString());
+            }
+            catch (HttpTimeoutException ex) {
+                throw new AssertionError("No answer within 10 seconds to " + path, ex);
+            }
+            catch (IOException ex) {
+                throw new UncheckedIOException(ex);
+            }
+            catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(ex);
+            }
+        }
+
+        private static void stop(Process copy) {
+            if (copy != null) {
+                copy.destroyForcibly();
+            }
+        }
+
+    }
+
     /**
      * Registers a customer whose EUR account holds 100.00 EUR. Only a bank officer can put the first money there.
      */
@@ -592,7 +911,8 @@ class SignInIT {
 
     /** Signs in without a customer or a browser, as a service does. */
     private String tokenOfItsOwn(String name, String secret) {
-        return token(Map.of("grant_type", "client_credentials", "client_id", name, "client_secret", secret));
+        return tokens(Map.of("grant_type", "client_credentials", "client_id", name, "client_secret", secret))
+                .required("access_token").asString();
     }
 
     private MvcTestResult book(String token, String requestId, String booking) {
@@ -668,6 +988,54 @@ class SignInIT {
         return browser.submit(form, Map.of("username", email, "password", password));
     }
 
+    /** Signs in with this browser and changes the password there. Ends back at the bank. */
+    private Page changePassword(Browser browser, String email, String newPassword) {
+        Page changed = changeOnItsPage(browser, "UPDATE_PASSWORD", email,
+                "New Password Confirm password This signs you out on all other devices.",
+                Map.of("password-new", newPassword, "password-confirm", newPassword));
+        assertThat(changed.isBackAtTheBank()).as("changed the password: %s", changed.text()).isTrue();
+        return changed;
+    }
+
+    /** The identity provider's own page for a change, which a customer reaches by signing in. */
+    private Page changeOnItsPage(Browser browser, String action, String email, String text, Map<String, String> values) {
+        URI address = UriComponentsBuilder.fromUri(signInAddress(WEB_UI, "openid", "login")).queryParam("kc_action", action)
+                .build(true).toUri();
+        Page form = browser.submit(browser.open(address), Map.of("username", email, "password", PASSWORD));
+        assertThat(form.text()).as("the page for the change").contains(text);
+        return browser.submit(form, values);
+    }
+
+    /** Signs in with a browser that stays open. */
+    private SignedIn signInAndStay(String email) {
+        Browser browser = new Browser();
+        Page form = browser.open(signInAddress(WEB_UI, "openid", "login"));
+        Page signedIn = browser.submit(form, Map.of("username", email, "password", PASSWORD));
+        return new SignedIn(browser, tokensFor(WEB_UI, signedIn));
+    }
+
+    private HttpResponse<String> renew(SignedIn anna) {
+        return Browser.send(renewal(anna));
+    }
+
+    private HttpRequest.Builder renewal(SignedIn anna) {
+        return tokenRequest(Map.of("grant_type", "refresh_token", "client_id", WEB_UI,
+                "refresh_token", anna.tokens().required("refresh_token").asString()));
+    }
+
+    private Page openWithoutAPassword(SignedIn anna) {
+        return anna.browser().open(signInAddress(WEB_UI, "openid", "none"));
+    }
+
+    /** A browser that is signed in, and what the UI in it got from the identity provider. */
+    private record SignedIn(Browser browser, JsonNode tokens) {
+
+        String token() {
+            return tokens.required("access_token").asString();
+        }
+
+    }
+
     /** The permissions of a sign-in that asks for {@code scope} as well: none if the identity provider refuses to ask. */
     private Set<String> permissionsWhenAskingFor(String scope, String email) {
         Page signedIn = signIn(email, PASSWORD, "openid " + scope);
@@ -707,18 +1075,25 @@ class SignInIT {
     }
 
     private String tokenFor(String application, Page signedIn) {
+        return tokensFor(application, signedIn).required("access_token").asString();
+    }
+
+    private JsonNode tokensFor(String application, Page signedIn) {
         assertThat(signedIn.isBackAtTheBank()).as("signed in: %s", signedIn.text()).isTrue();
         assertThat(signedIn.parameter("code")).as("the code in %s", signedIn.address()).isNotBlank();
-        return token(Map.of("grant_type", "authorization_code", "client_id", application, "redirect_uri", WEB_UI_ADDRESS,
+        return tokens(Map.of("grant_type", "authorization_code", "client_id", application, "redirect_uri", WEB_UI_ADDRESS,
                 "code", signedIn.parameter("code"), "code_verifier", CODE_VERIFIER));
     }
 
-    private String token(Map<String, String> request) {
-        HttpResponse<String> response = Browser.send(HttpRequest
-                .newBuilder(URI.create(keycloak.realmUrl() + "/protocol/openid-connect/token"))
-                .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_FORM_URLENCODED_VALUE).POST(form(request)));
+    private JsonNode tokens(Map<String, String> request) {
+        HttpResponse<String> response = Browser.send(tokenRequest(request));
         assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
-        return json.readTree(response.body()).required("access_token").asString();
+        return json.readTree(response.body());
+    }
+
+    private HttpRequest.Builder tokenRequest(Map<String, String> request) {
+        return HttpRequest.newBuilder(URI.create(keycloak.realmUrl() + "/protocol/openid-connect/token"))
+                .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_FORM_URLENCODED_VALUE).POST(form(request));
     }
 
     private JsonNode openEurAccount(String token) {
@@ -774,6 +1149,12 @@ class SignInIT {
 
         private static final Pattern FORM_ACTION = Pattern.compile("<form[^>]*\\saction=\"([^\"]+)\"");
 
+        private static final Pattern HIDDEN_FIELD = Pattern.compile("<input[^>]*\\stype=\"hidden\"[^>]*>");
+
+        private static final Pattern NAME = Pattern.compile("\\sname=\"([^\"]+)\"");
+
+        private static final Pattern VALUE = Pattern.compile("\\svalue=\"([^\"]*)\"");
+
         boolean isBackAtTheBank() {
             return address.toString().startsWith(WEB_UI_ADDRESS);
         }
@@ -787,6 +1168,19 @@ class SignInIT {
             Matcher form = FORM_ACTION.matcher(html);
             assertThat(form.find()).as("a form on the page: %s", text()).isTrue();
             return URI.create(HtmlUtils.htmlUnescape(form.group(1)));
+        }
+
+        /** A browser sends them along with what the person fills in. */
+        Map<String, String> hiddenFields() {
+            Map<String, String> fields = new LinkedHashMap<>();
+            HIDDEN_FIELD.matcher(html).results().map(MatchResult::group).forEach(field -> {
+                Matcher name = NAME.matcher(field);
+                Matcher value = VALUE.matcher(field);
+                if (name.find()) {
+                    fields.put(name.group(1), value.find() ? HtmlUtils.htmlUnescape(value.group(1)) : "");
+                }
+            });
+            return fields;
         }
 
         /** What a person reads on the page. */
@@ -812,9 +1206,11 @@ class SignInIT {
         /** The password goes only where the form was: to the identity provider, never to the bank (Q3). */
         Page submit(Page page, Map<String, String> fields) {
             URI action = page.formAction();
+            Map<String, String> sent = new LinkedHashMap<>(page.hiddenFields());
+            sent.putAll(fields);
             assertThat(action.getAuthority()).as("where the form is sent").isEqualTo(page.address().getAuthority());
             return follow(action, request(action)
-                    .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_FORM_URLENCODED_VALUE).POST(form(fields)));
+                    .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_FORM_URLENCODED_VALUE).POST(form(sent)));
         }
 
         private Page follow(URI address, HttpRequest.Builder request) {

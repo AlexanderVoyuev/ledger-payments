@@ -23,10 +23,19 @@ spring:
       resourceserver:
         jwt:
           issuer-uri: http://localhost:8180/realms/ledger-payments
+          # With the issuer alone, Spring asks Keycloak where its keys are, and after a restart while Keycloak is down the caller
+          # is told "not signed in" instead of "try again later" (Q10).
+          jwk-set-uri: ${spring.security.oauth2.resourceserver.jwt.issuer-uri}/protocol/openid-connect/certs
           audiences: ledger-payments
   threads:
     virtual:
       enabled: true
+
+# How long to wait for Keycloak's keys. Together less than the 2 seconds that the gateway waits for a service, so that
+# the caller gets this service's answer and not the gateway's own error (sign-in.md Rule 7).
+identity-provider:
+  connect-timeout: 500ms
+  read-timeout: 1s
 
 management:
   endpoints:
