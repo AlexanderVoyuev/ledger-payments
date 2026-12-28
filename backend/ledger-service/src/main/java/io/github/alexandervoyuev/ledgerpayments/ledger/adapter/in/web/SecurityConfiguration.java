@@ -4,6 +4,11 @@ import static org.springframework.security.authorization.AuthorityAuthorizationM
 import static org.springframework.security.authorization.AuthorizationManagers.allOf;
 import static org.springframework.security.authorization.AuthorizationManagers.not;
 
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.jwk.source.JWKSource;
+import com.nimbusds.jose.jwk.source.JWKSourceBuilder;
+import com.nimbusds.jose.proc.JWSVerificationKeySelector;
+import com.nimbusds.jose.proc.SecurityContext;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.Set;
@@ -64,19 +69,24 @@ class SecurityConfiguration {
 
 	/**
 	 * How long to wait for the identity provider's keys. Spring would wait 30 seconds while it is down, and Anna with it
-	 * (sign-in.md Rule 7).
+	 * (sign-in.md Rule 7). Spring's own client for them needs the deprecated {@code RestOperations}, so ours takes its
+	 * place, behind the same cache of 5 minutes. Keycloak signs with RS256, which is also Spring's default.
 	 */
 	@Bean
 	JwkSetUriJwtDecoderBuilderCustomizer shortWaitForKeys(
+			@Value("${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") String keysAddress,
 			@Value("${identity-provider.connect-timeout}") Duration connectTimeout,
 			@Value("${identity-provider.read-timeout}") Duration readTimeout) {
 		SimpleClientHttpRequestFactory requests = new SimpleClientHttpRequestFactory();
 		requests.setConnectTimeout(connectTimeout);
 		requests.setReadTimeout(readTimeout);
-		IdentityProviderKeysClient keys = new IdentityProviderKeysClient(requests);
-		return decoder -> decoder.restOperations(keys)
-			.jwtProcessorCustomizer(processor -> processor
-				.setJWSKeySelector(keys.refusingToGuessWhileDown(processor.getJWSKeySelector())));
+		IdentityProviderKeysClient keys = new IdentityProviderKeysClient(requests, keysAddress);
+		JWKSource<SecurityContext> cachedKeys = JWKSourceBuilder.create(keys)
+			.refreshAheadCache(false)
+			.rateLimited(false)
+			.build();
+		return decoder -> decoder.jwtProcessorCustomizer(processor -> processor.setJWSKeySelector(
+				keys.refusingToGuessWhileDown(new JWSVerificationKeySelector<>(JWSAlgorithm.RS256, cachedKeys))));
 	}
 
 	/** Checked first, so a service's token, whose {@code sub} names the service, never reaches the customer chain. */

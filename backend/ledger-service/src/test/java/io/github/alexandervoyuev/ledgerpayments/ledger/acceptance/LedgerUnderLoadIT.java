@@ -54,8 +54,11 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>
  * Without {@code TestClock} their context differs from that of the other acceptance tests, so they have a database of their
  * own: their thousands of waiting outbox events would delay the tests that read Kafka.
+ * <p>
+ * 200 callers share 10 database connections, so on a busy machine one may wait longer than the 5 seconds of the other
+ * tests. Here it may wait 30 seconds, HikariCP's default, as in the deployed service.
  */
-@SpringBootTest
+@SpringBootTest(properties = "spring.datasource.hikari.connection-timeout=30000")
 @AutoConfigureMockMvc
 @Import({ TestcontainersConfiguration.class, KafkaTestcontainersConfiguration.class, TestTokens.class })
 @ExtendWith(LedgerInvariants.class)

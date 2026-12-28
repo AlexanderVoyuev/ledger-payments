@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.util.concurrent.Executors;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -91,6 +92,7 @@ class GatewayRoutesTests {
 	}
 
 	@Test
+	@Timeout(10)
 	void givesUpOnAServiceThatDoesNotAnswer() throws Exception {
 		long start = System.nanoTime();
 
@@ -129,7 +131,8 @@ class GatewayRoutesTests {
 			server.createContext("/", exchange -> {
 				String path = exchange.getRequestURI().getPath();
 				if (path.endsWith("/slow")) {
-					sleep(Duration.ofSeconds(6));
+					// Like a paused service, it takes the request and never answers.
+					return;
 				}
 				byte[] body = (name + " " + path).getBytes(StandardCharsets.UTF_8);
 				exchange.sendResponseHeaders(200, body.length);
@@ -141,15 +144,6 @@ class GatewayRoutesTests {
 		}
 		catch (IOException ex) {
 			throw new IllegalStateException(ex);
-		}
-	}
-
-	private static void sleep(Duration duration) {
-		try {
-			Thread.sleep(duration);
-		}
-		catch (InterruptedException _) {
-			Thread.currentThread().interrupt();
 		}
 	}
 

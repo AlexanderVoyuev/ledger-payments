@@ -10,6 +10,7 @@ import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import com.nimbusds.jose.jwk.source.JWKSetCacheRefreshEvaluator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.sun.net.httpserver.HttpHandler;
@@ -17,7 +18,6 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -31,7 +31,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.http.RequestEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -49,14 +48,13 @@ class IdentityProviderKeysClientTest {
 		String annasKey = new JWKSet(new RSAKeyGenerator(2048).keyID("the-key-of-annas-token").generate().toPublicJWK())
 			.toString();
 		HttpServer identityProvider = identityProviderWithKeys(annasKey);
-		RequestEntity<Void> keys = RequestEntity
-			.get(URI.create("http://localhost:" + identityProvider.getAddress().getPort() + "/certs")).build();
-		IdentityProviderKeysClient client = new IdentityProviderKeysClient(new SimpleClientHttpRequestFactory());
-		client.exchange(keys, String.class);
+		String address = "http://localhost:" + identityProvider.getAddress().getPort() + "/certs";
+		IdentityProviderKeysClient client = new IdentityProviderKeysClient(new SimpleClientHttpRequestFactory(), address);
+		askForKeys(client);
 
 		identityProvider.stop(0);
 
-		assertThat(client.exchange(keys, String.class).getBody()).isEqualTo(annasKey);
+		assertThat(askForKeys(client)).isEqualTo(annasKey);
 	}
 
 	/**
@@ -84,15 +82,14 @@ class IdentityProviderKeysClientTest {
 			.toString();
 		HttpServer identityProvider = identityProviderWithKeys(annasKey);
 		try {
-			RequestEntity<Void> keys = RequestEntity
-				.get(URI.create("http://localhost:" + identityProvider.getAddress().getPort() + "/certs")).build();
-			IdentityProviderKeysClient client = new IdentityProviderKeysClient(new SimpleClientHttpRequestFactory());
-			client.exchange(keys, String.class);
+			String address = "http://localhost:" + identityProvider.getAddress().getPort() + "/certs";
+			IdentityProviderKeysClient client = new IdentityProviderKeysClient(new SimpleClientHttpRequestFactory(), address);
+			askForKeys(client);
 
 			identityProvider.removeContext("/certs");
 			identityProvider.createContext("/certs", answer("<html><body>Back soon</body></html>"));
 
-			assertThat(client.exchange(keys, String.class).getBody()).isEqualTo(annasKey);
+			assertThat(askForKeys(client)).isEqualTo(annasKey);
 		}
 		finally {
 			identityProvider.stop(0);
@@ -110,15 +107,14 @@ class IdentityProviderKeysClientTest {
 			.toString();
 		HttpServer identityProvider = identityProviderWithKeys(annasKey);
 		try {
-			RequestEntity<Void> keys = RequestEntity
-				.get(URI.create("http://localhost:" + identityProvider.getAddress().getPort() + "/certs")).build();
-			IdentityProviderKeysClient client = new IdentityProviderKeysClient(new SimpleClientHttpRequestFactory());
-			client.exchange(keys, String.class);
+			String address = "http://localhost:" + identityProvider.getAddress().getPort() + "/certs";
+			IdentityProviderKeysClient client = new IdentityProviderKeysClient(new SimpleClientHttpRequestFactory(), address);
+			askForKeys(client);
 
 			identityProvider.removeContext("/certs");
 			identityProvider.createContext("/certs", answer(answer));
 
-			assertThat(client.exchange(keys, String.class).getBody()).isEqualTo(annasKey);
+			assertThat(askForKeys(client)).isEqualTo(annasKey);
 		}
 		finally {
 			identityProvider.stop(0);
@@ -162,20 +158,19 @@ class IdentityProviderKeysClientTest {
 			.toString();
 		HttpServer identityProvider = identityProviderWithKeys(annasKey);
 		try {
-			RequestEntity<Void> keys = RequestEntity
-				.get(URI.create("http://localhost:" + identityProvider.getAddress().getPort() + "/certs")).build();
+			String address = "http://localhost:" + identityProvider.getAddress().getPort() + "/certs";
 			SimpleClientHttpRequestFactory requests = new SimpleClientHttpRequestFactory();
 			requests.setReadTimeout(Duration.ofMillis(500));
-			IdentityProviderKeysClient client = new IdentityProviderKeysClient(requests);
-			client.exchange(keys, String.class);
+			IdentityProviderKeysClient client = new IdentityProviderKeysClient(requests, address);
+			askForKeys(client);
 
 			AtomicInteger asked = new AtomicInteger();
 			identityProvider.removeContext("/certs");
 			// Like a paused one, it takes the request and never answers.
 			identityProvider.createContext("/certs", exchange -> asked.incrementAndGet());
 
-			assertThat(client.exchange(keys, String.class).getBody()).isEqualTo(annasKey);
-			assertThat(client.exchange(keys, String.class).getBody()).isEqualTo(annasKey);
+			assertThat(askForKeys(client)).isEqualTo(annasKey);
+			assertThat(askForKeys(client)).isEqualTo(annasKey);
 			assertThat(asked).hasValue(1);
 		}
 		finally {
@@ -183,11 +178,15 @@ class IdentityProviderKeysClientTest {
 		}
 	}
 
+	private static String askForKeys(IdentityProviderKeysClient client) throws Exception {
+		return client.getJWKSet(JWKSetCacheRefreshEvaluator.forceRefresh(), System.currentTimeMillis(), null).toString();
+	}
+
 	/** As the service sets it up. */
 	private static JwtDecoder decoderThatAsks(HttpServer identityProvider) {
-		NimbusJwtDecoder.JwkSetUriJwtDecoderBuilder builder = NimbusJwtDecoder
-			.withJwkSetUri("http://localhost:" + identityProvider.getAddress().getPort() + "/certs");
-		new SecurityConfiguration().shortWaitForKeys(Duration.ofMillis(500), Duration.ofSeconds(1)).customize(builder);
+		String address = "http://localhost:" + identityProvider.getAddress().getPort() + "/certs";
+		NimbusJwtDecoder.JwkSetUriJwtDecoderBuilder builder = NimbusJwtDecoder.withJwkSetUri(address);
+		new SecurityConfiguration().shortWaitForKeys(address, Duration.ofMillis(500), Duration.ofSeconds(1)).customize(builder);
 		return builder.build();
 	}
 
