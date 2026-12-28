@@ -20,5 +20,5 @@ dependencyManagement {
 
 tasks.test {
 	// SignInIT runs against this setup, so a change to it must run the tests again.
-	inputs.file("../keycloak/ledger-payments-realm.json").withPathSensitivity(PathSensitivity.NONE)
+	inputs.dir("../keycloak").withPathSensitivity(PathSensitivity.RELATIVE)
 }

@@ -4,30 +4,39 @@ import static org.springframework.security.authorization.AuthorityAuthorizationM
 import static org.springframework.security.authorization.AuthorizationManagers.allOf;
 import static org.springframework.security.authorization.AuthorizationManagers.not;
 
+import java.time.Duration;
 import java.util.Collections;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.security.oauth2.server.resource.autoconfigure.JwkSetUriJwtDecoderBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.config.ObjectPostProcessor;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.security.web.authentication.AuthenticationEntryPointFailureHandler;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
 /**
@@ -46,6 +55,29 @@ class SecurityConfiguration {
 
 	private static final Set<String> CUSTOMER_PERMISSIONS = Set.of("SCOPE_accounts:read", "SCOPE_accounts:write",
 			"SCOPE_transfers:read", "SCOPE_transfers:write");
+
+	/** A token ends when it says so. Spring would accept it for 60 seconds more (sign-in.md Q15). */
+	@Bean
+	OAuth2TokenValidator<Jwt> noExtraTime() {
+		return new JwtTimestampValidator(Duration.ZERO);
+	}
+
+	/**
+	 * How long to wait for the identity provider's keys. Spring would wait 30 seconds while it is down, and Anna with it
+	 * (sign-in.md Rule 7).
+	 */
+	@Bean
+	JwkSetUriJwtDecoderBuilderCustomizer shortWaitForKeys(
+			@Value("${identity-provider.connect-timeout}") Duration connectTimeout,
+			@Value("${identity-provider.read-timeout}") Duration readTimeout) {
+		SimpleClientHttpRequestFactory requests = new SimpleClientHttpRequestFactory();
+		requests.setConnectTimeout(connectTimeout);
+		requests.setReadTimeout(readTimeout);
+		IdentityProviderKeysClient keys = new IdentityProviderKeysClient(requests);
+		return decoder -> decoder.restOperations(keys)
+			.jwtProcessorCustomizer(processor -> processor
+				.setJWSKeySelector(keys.refusingToGuessWhileDown(processor.getJWSKeySelector())));
+	}
 
 	/** Checked first, so a service's token, whose {@code sub} names the service, never reaches the customer chain. */
 	@Bean
@@ -104,12 +136,27 @@ class SecurityConfiguration {
 		return http.oauth2ResourceServer(resourceServer -> resourceServer
 				.jwt(jwt -> jwt.jwtAuthenticationConverter(authentication))
 				.authenticationEntryPoint(refuse)
-				.accessDeniedHandler(deny))
+				.accessDeniedHandler(deny)
+				.withObjectPostProcessor(refuseAlsoWhenNoTokenCanBeChecked(refuse)))
 			.exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(refuse).accessDeniedHandler(deny))
 			// Stateless bearer tokens: no session, and no cookie for CSRF to forge.
 			.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 			.csrf(AbstractHttpConfigurer::disable)
 			.build();
+	}
+
+	/** Spring would throw on that a token cannot be checked, and the caller would get a 500 (sign-in.md Q10). */
+	private static ObjectPostProcessor<BearerTokenAuthenticationFilter> refuseAlsoWhenNoTokenCanBeChecked(
+			AuthenticationEntryPoint refuse) {
+		AuthenticationEntryPointFailureHandler failureHandler = new AuthenticationEntryPointFailureHandler(refuse);
+		failureHandler.setRethrowAuthenticationServiceException(false);
+		return new ObjectPostProcessor<>() {
+			@Override
+			public <F extends BearerTokenAuthenticationFilter> F postProcess(F filter) {
+				filter.setAuthenticationFailureHandler(failureHandler);
+				return filter;
+			}
+		};
 	}
 
 	private static AbstractAuthenticationToken requireCustomerId(Jwt token) {

@@ -1,5 +1,7 @@
 package io.github.alexandervoyuev.ledgerpayments.ledger;
 
+import static org.awaitility.Awaitility.await;
+
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
@@ -44,6 +46,8 @@ public class KeycloakTestcontainersConfiguration {
 
 		private static final Path SETUP = Path.of("..", "keycloak", "ledger-payments-realm.json");
 
+		private static final Path PAGES = Path.of("..", "keycloak", "themes", "ledger-payments");
+
 		private static final JsonMapper JSON = new JsonMapper();
 
 		KeycloakContainer() {
@@ -54,6 +58,9 @@ public class KeycloakTestcontainersConfiguration {
 			waitingFor(Wait.forHttp("/realms/master").forPort(8080).withStartupTimeout(Duration.ofMinutes(2)));
 			withCopyFileToContainer(MountableFile.forHostPath(SETUP),
 					"/opt/keycloak/data/import/ledger-payments-realm.json");
+			withCopyFileToContainer(MountableFile.forHostPath(PAGES), "/opt/keycloak/themes/ledger-payments");
+			withCopyFileToContainer(MountableFile.forHostPath(System.getProperty("keycloak.test-extension")),
+					"/opt/keycloak/providers/test-extension.jar");
 		}
 
 		/** Where the bank's customers, officers and services are kept; also the issuer that their tokens name. */
@@ -97,6 +104,36 @@ public class KeycloakTestcontainersConfiguration {
 		private void addApplication(String name, String address, List<String> scopes) {
 			asAdmin("POST", "/ledger-payments/clients", JSON.writeValueAsString(Map.of("clientId", name, "publicClient",
 					true, "redirectUris", List.of(address), "defaultClientScopes", scopes)));
+		}
+
+		/** Only the identity provider's clock: from now on it is ahead of ours by this much, or behind if negative. */
+		public void moveClock(Duration ahead) {
+			String clock = JSON.writeValueAsString(Map.of("offset", ahead.toSeconds(), "caches", !ahead.isZero()));
+			send(HttpRequest.newBuilder(URI.create(address() + "/realms/master/testing-timeoffset"))
+				.header("Content-Type", "application/json")
+				.PUT(HttpRequest.BodyPublishers.ofString(clock)));
+		}
+
+		/** Paused, it keeps its port, unlike after a restart: it answers nobody until it goes on. */
+		public void whileDown(Runnable work) {
+			try {
+				setPaused(true);
+				work.run();
+			}
+			finally {
+				setPaused(false);
+			}
+		}
+
+		/** Tries again until it is so: Podman closes an idle connection, and the next command on it fails. */
+		private void setPaused(boolean paused) {
+			String id = getContainerId();
+			await().atMost(Duration.ofSeconds(10)).ignoreExceptions().until(() -> {
+				if (getDockerClient().inspectContainerCmd(id).exec().getState().getPaused() != paused) {
+					(paused ? getDockerClient().pauseContainerCmd(id) : getDockerClient().unpauseContainerCmd(id)).exec();
+				}
+				return getDockerClient().inspectContainerCmd(id).exec().getState().getPaused() == paused;
+			});
 		}
 
 		/** Everything is lost: customers, keys and generated ids. Only what the setup file says comes back. */

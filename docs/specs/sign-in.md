@@ -155,6 +155,11 @@ The times are those of Q9.
 | Anna has been signed in for more than 10 hours, whatever she did | she must sign in again |
 | Anna signs out | she must sign in again; no new token is issued |
 
+- Example: The one where someone copied Anna's refresh token too, which the UI renews her sign-in with. It works only once: whoever uses it
+  second, Anna or the thief, is refused, and neither of them gets a new token any more. Anna's browser is let in again without a password,
+  and what was copied stays worthless.
+- Example: The one where Anna changes her password because someone else knows it and is signed in with it. They must sign in again, and the
+  old password no longer lets them in. Anna stays signed in where she changed it.
 - Counter-example: The one where someone copied Anna's token before she signed out. It works until it expires, at most 5 minutes later,
   because services check a token without asking the identity provider.
 - Counter-example: The one where Anna sends 50.00 EUR, the transfer is PENDING, and she signs out. It is finished all the same: Anna
@@ -162,6 +167,19 @@ The times are those of Q9.
 - Decided (Q9, 2026-12-26): a token lasts 5 minutes and is renewed in the background; the sign-in ends after 30 minutes without use, or 10
   hours in all. Rejected: a token for 1 hour without renewal, where a copied token works for up to an hour and Anna is interrupted every
   hour, and asking the identity provider about every token, which ends a sign-in at once but breaks Rule 7.
+- Decided (Q15, 2026-12-27): the gateway and every service refuse a token from the moment it expires. Spring by default accepts it for 60
+  seconds more, in case two clocks differ, so a copied token would work for 6 minutes. If a service's clock is a few seconds ahead of the
+  identity provider's, tokens end that much earlier, which the renewal in the background covers. Rejected: keeping the 60 seconds and
+  promising "at most 6 minutes".
+- Decided (Q16, 2026-12-27): a refresh token works only once, and a second use ends what came from it, because nobody can tell who of the
+  two is Anna. Otherwise a thief could renew for as long as Anna stays signed in, up to 10 hours. The price: the UI must not use the same
+  one twice at once. Two tabs that each signed in do not disturb each other. A known limit: the identity provider counts in whole seconds,
+  so a refresh token issued in the very second in which Anna is let in again may still work. Rejected: letting it work again and again,
+  which is Keycloak's default, and refusing only the second use, where a thief who is faster than Anna keeps her sign-in.
+- Decided (Q17, 2026-12-27): a new password always ends every other sign-in of the customer, and the page says so. A token that was already
+  issued works until it expires, at most 5 minutes, as after signing out. Rejected: letting Anna choose, as Keycloak's own page does with a
+  box that is empty by default. Whoever overlooks it changes the password and still has the other person in their account for up to 10
+  hours.
 
 ## Rule 7: Must keep working for signed-in customers while the identity provider is down
 
@@ -177,3 +195,9 @@ The times are those of Q9.
   FEE +0.50.
 - Decided (Q10, 2026-12-26): when her token cannot be checked at all, Anna is told to try again later. She is signed in, and the problem is
   ours. `web-rules.md` has a new answer for it. Rejected: "not signed in", which would send her to a sign-in that is down as well.
+- Decided (Q18, 2026-12-27): while the identity provider is down, the gateway and every service go on with the last keys they got, however
+  old. An answer without keys, such as a maintenance page, counts as down. A token signed with a key that is not among the last ones cannot
+  be checked, so Anna is told to try again later (Q10). This stretches the "for a while" of Q13: a withdrawn key may be accepted until the
+  identity provider is back and for up to 5 minutes after, unless the operator restarts the gateway and the services. Rejected: forgetting
+  the keys after 5 minutes, which is Spring's default and refuses Anna while her token is still valid, and a limit counted from the last
+  keys, because after a quiet hour they are an hour old and her token is not.

@@ -36,7 +36,8 @@ Acceptance tests (`*IT`) live in `<service root package>/acceptance/`. Unit and 
 - `@DisplayName` copies the spec: "Rule N: <rule text>" on the `@Nested` class, "The one where ..." on each example.
 - A spec table becomes `@ParameterizedTest` + `@CsvSource(textBlock = ...)`, with `#` comment rows for groups and boundaries.
 - State is set up only through the API. Private HTTP helper methods inside the test class are fine. In sign-in tests, customers use
-  Keycloak's own pages, and its admin API is only for what the bank's operator does, such as giving a service a new password.
+  Keycloak's own pages, and its admin API is only for what the bank's operator does, such as giving a service a new password. Tests that
+  need time to pass move Keycloak's clock (`moveClock`) and set it right afterwards.
 - Acceptance tests share one Spring context and database, and nothing rolls back. Every test opens its own accounts and uses its own client id.
 - Inline test data per test. No shared fixtures.
 

@@ -1,5 +1,7 @@
 package io.github.alexandervoyuev.ledgerpayments.gateway;
 
+import static org.awaitility.Awaitility.await;
+
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
@@ -57,6 +59,9 @@ public class KeycloakTestcontainersConfiguration {
 			withCopyFileToContainer(
 					MountableFile.forHostPath(Path.of("..", "keycloak", "ledger-payments-realm.json")),
 					"/opt/keycloak/data/import/ledger-payments-realm.json");
+			withCopyFileToContainer(
+					MountableFile.forHostPath(Path.of("..", "keycloak", "themes", "ledger-payments")),
+					"/opt/keycloak/themes/ledger-payments");
 		}
 
 		/** Where the bank's customers, officers and services are kept; also the issuer that their tokens name. */
@@ -88,6 +93,28 @@ public class KeycloakTestcontainersConfiguration {
 			return asAdmin("GET", "/keys", Map.of()).required("keys").valueStream()
 				.filter(published -> published.path("publicKey").asString("").equals(publicKey))
 				.findFirst().orElseThrow().required("kid").asString();
+		}
+
+		/** Paused, it keeps its port, unlike after a restart: it answers nobody until it goes on. */
+		public void whileDown(Runnable work) {
+			try {
+				setPaused(true);
+				work.run();
+			}
+			finally {
+				setPaused(false);
+			}
+		}
+
+		/** Tries again until it is so: Podman closes an idle connection, and the next command on it fails. */
+		private void setPaused(boolean paused) {
+			String id = getContainerId();
+			await().atMost(Duration.ofSeconds(10)).ignoreExceptions().until(() -> {
+				if (getDockerClient().inspectContainerCmd(id).exec().getState().getPaused() != paused) {
+					(paused ? getDockerClient().pauseContainerCmd(id) : getDockerClient().unpauseContainerCmd(id)).exec();
+				}
+				return getDockerClient().inspectContainerCmd(id).exec().getState().getPaused() == paused;
+			});
 		}
 
 		private void addKey(String kind, Map<String, List<String>> config) {

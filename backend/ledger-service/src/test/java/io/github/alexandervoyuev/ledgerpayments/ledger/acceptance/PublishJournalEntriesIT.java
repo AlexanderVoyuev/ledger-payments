@@ -1415,8 +1415,9 @@ class PublishJournalEntriesIT {
                 "--spring.datasource.url=" + postgres.getJdbcUrl(), "--spring.flyway.enabled=false",
                 "--spring.datasource.hikari.data-source-properties.ApplicationName=second-copy",
                 "--spring.kafka.bootstrap-servers=" + kafka.getBootstrapServers(),
-                // The service would ignore the key while it knows an issuer.
+                // The service would ignore the key while it knows an issuer, or where the issuer's keys are.
                 "--spring.security.oauth2.resourceserver.jwt.issuer-uri=",
+                "--spring.security.oauth2.resourceserver.jwt.jwk-set-uri=",
                 "--spring.security.oauth2.resourceserver.jwt.public-key-location=" + publicKey.toUri())
                 .redirectErrorStream(true).redirectOutput(log.toFile()).start();
         await().atMost(Duration.ofSeconds(60)).until(() -> {

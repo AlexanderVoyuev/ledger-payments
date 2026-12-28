@@ -83,6 +83,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/TokenCannotBeChecked"
   /api/v1/accounts/{id}:
     get:
       summary: Read an account and its balance
@@ -124,6 +126,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/TokenCannotBeChecked"
   /api/v1/accounts/{id}/postings:
     get:
       summary: Read an account's posting history
@@ -184,6 +188,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/TokenCannotBeChecked"
   /api/v1/accounts/{id}/close:
     post:
       summary: Close an account
@@ -260,6 +266,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/TokenCannotBeChecked"
   /internal/accounts:
     get:
       summary: Find the bank's own accounts of a kind in a currency
@@ -318,6 +326,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/TokenCannotBeChecked"
   /internal/accounts/{id}:
     get:
       summary: Read one of the bank's own accounts
@@ -376,6 +386,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/TokenCannotBeChecked"
   /internal/bookings:
     post:
       summary: Book a journal entry
@@ -466,6 +478,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/TokenCannotBeChecked"
   /internal/reversals:
     post:
       summary: Reverse a transfer
@@ -531,7 +545,18 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/TokenCannotBeChecked"
 components:
+  responses:
+    TokenCannotBeChecked:
+      description: >-
+        The token cannot be checked, because the identity provider is down (`TEMPORARILY_UNAVAILABLE`). Try again later;
+        nothing was changed
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
   securitySchemes:
     customerToken:
       description: >-
@@ -683,4 +708,4 @@ components:
           type: string
         code:
           type: string
-          enum: [VALIDATION_FAILED, UNAUTHENTICATED, MISSING_PERMISSION, ACCOUNT_NOT_FOUND, IDEMPOTENCY_KEY_REUSED, ACCOUNT_LIMIT_REACHED, ACCOUNT_NOT_EMPTY, ACCOUNT_CLOSED, CURRENCY_MISMATCH, INSUFFICIENT_FUNDS, ENTRY_NOT_FOUND]
+          enum: [VALIDATION_FAILED, UNAUTHENTICATED, MISSING_PERMISSION, ACCOUNT_NOT_FOUND, IDEMPOTENCY_KEY_REUSED, ACCOUNT_LIMIT_REACHED, ACCOUNT_NOT_EMPTY, ACCOUNT_CLOSED, CURRENCY_MISMATCH, INSUFFICIENT_FUNDS, ENTRY_NOT_FOUND, TEMPORARILY_UNAVAILABLE]

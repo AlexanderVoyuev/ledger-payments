@@ -38,3 +38,7 @@ out/
 
 ### macOS ###
 .DS_Store
+
+### Local architecture document ###
+/docs/architecture.pdf
+/docs/architecture.py

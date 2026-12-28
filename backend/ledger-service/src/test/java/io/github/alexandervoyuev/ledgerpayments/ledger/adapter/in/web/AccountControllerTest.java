@@ -34,6 +34,7 @@ import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
@@ -166,6 +167,24 @@ class AccountControllerTest {
 
 		assertThat(response).hasStatus(401).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
 		assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("UNAUTHENTICATED");
+		verifyNoInteractions(openAccount);
+	}
+
+	/** The identity provider is down, so nobody knows whether the token is good (sign-in.md Rule 7, Q10). */
+	@Test
+	void asksToTryAgainLaterWhenNoTokenCanBeChecked() {
+		given(jwtDecoder.decode("annas-token")).willThrow(new JwtException("Read timed out"));
+
+		MvcTestResult response = mvc.post().uri("/api/v1/accounts")
+			.header(HttpHeaders.AUTHORIZATION, "Bearer annas-token")
+			.header("Idempotency-Key", "2c7f5e9b-8a14-4d36-b0e2-6f1d9c3a7b58")
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{"currency": "EUR"}""")
+			.exchange();
+
+		assertThat(response).hasStatus(503).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+		assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("TEMPORARILY_UNAVAILABLE");
 		verifyNoInteractions(openAccount);
 	}
 

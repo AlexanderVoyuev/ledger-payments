@@ -15,6 +15,8 @@ import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.InvalidJourn
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.MissingPermissionException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.UnknownAccountException;
 import io.github.alexandervoyuev.ledgerpayments.ledger.domain.model.UnsupportedCurrencyException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -24,6 +26,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.http.server.ServerHttpResponse;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
@@ -35,6 +38,8 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice;
 
 @RestControllerAdvice
 class ApiExceptionHandler implements ResponseBodyAdvice<ProblemDetail> {
+
+	private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
 	@ExceptionHandler
 	ProblemDetail invalidRequest(MethodArgumentNotValidException ex) {
@@ -80,6 +85,17 @@ class ApiExceptionHandler implements ResponseBodyAdvice<ProblemDetail> {
 	@ExceptionHandler
 	ProblemDetail unauthenticated(AuthenticationException ex) {
 		return problem(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Sign in to use this API");
+	}
+
+	/**
+	 * Nobody knows whether the token is good, because the identity provider does not answer. Anna may be signed in, so she
+	 * is not sent to a sign-in that is down as well (sign-in.md Q10).
+	 */
+	@ExceptionHandler
+	ProblemDetail tokenCannotBeChecked(AuthenticationServiceException ex) {
+		log.warn("No token can be checked: {}", ex.getMessage());
+		return problem(HttpStatus.SERVICE_UNAVAILABLE, "TEMPORARILY_UNAVAILABLE",
+				"Your sign-in cannot be checked right now. Try again later");
 	}
 
 	@ExceptionHandler

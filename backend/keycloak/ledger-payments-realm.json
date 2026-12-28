@@ -1,10 +1,16 @@
 {
   "realm": "ledger-payments",
   "enabled": true,
+  "loginTheme": "ledger-payments",
   "registrationAllowed": true,
   "registrationEmailAsUsername": true,
   "editUsernameAllowed": true,
   "passwordPolicy": "length(12)",
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
   "roles": {
     "realm": [
       {
