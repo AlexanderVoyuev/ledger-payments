@@ -11,7 +11,7 @@ The guiding rule: **money moves inside one service**. Every booking is one local
 - `frontend/`: React
 
 Java 25, Spring Boot 4, PostgreSQL with one database per service, and hexagonal architecture inside each service.
-`transfers-service` will be written in Kotlin (ADR 7).
+`transfers-service` is written in Kotlin (ADR 7).
 
 ## Status
 
