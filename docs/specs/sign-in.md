@@ -116,7 +116,7 @@ for it, the id of their request (for a service, the transfer) and the kind of bo
 | Identity | May |
 |---|---|
 | customer | read and change their own accounts, read and send their own transfers |
-| bank officer | book the first money, and ask for a reversal |
+| bank officer | book the first money, ask for a reversal, and look up a single transfer (`reverse-transfer.md` Q1, 2026-12-28) |
 | `transfers-service` | book and reverse in the ledger |
 
 | Who asks | For what | Outcome |

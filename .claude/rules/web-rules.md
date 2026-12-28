@@ -53,7 +53,8 @@ paths:
 
 JWT resource server with scopes `accounts:read`, `accounts:write`, `transfers:read`, `transfers:write`, `ledger:book`, `ledger:admin`. A
 customer sees and moves only their own money. Reversing a transfer needs `ledger:admin` at `transfers-service`, which then reverses the
-booking at `ledger-service` with its own identity and `ledger:book` (`reverse-journal-entry.md` Q10). Services forward the user's JWT, with
+booking at `ledger-service` with its own identity and `ledger:book` (`reverse-journal-entry.md` Q10). Looking up a single transfer that is
+not the caller's own needs `ledger:admin` too, never `transfers:read` (`reverse-transfer.md` Q1). Services forward the user's JWT, with
 one exception: a booking is made with the calling service's own identity and the `ledger:book` scope, on `/internal/**` only, because the
 recovery job retries it without a user (`book-journal-entry.md` Q11). The caller still checks that the customer owns the account they send
 from. Funding from SETTLEMENT needs `ledger:admin` (Q12). A sign-in with `ledger:admin` and any customer scope may do neither: it is

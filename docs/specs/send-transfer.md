@@ -167,3 +167,5 @@ The booking may have happened even when its answer does not arrive in time.
 - Example: The one where Anna's transfer was PENDING and the recovery job has completed it. Anna looks it up and sees COMPLETED.
 - Decided (Q11, 2026-12-21): the receiver cannot see the transfer. John sees the money on his account; a list of incoming money comes
   with the posting history and the transfers list. It keeps the rule the same as for accounts.
+- Changed (2026-12-28, `reverse-transfer.md` Q1): a bank officer may look up any single transfer by its id, with the officer's permission.
+  Its test belongs to that story. Among customers, the rule stays as it is.
