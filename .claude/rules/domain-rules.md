@@ -21,4 +21,5 @@ Kotlin, records become `data class` or `@JvmInline value class`, and `switch` be
   about HTTP.
 - In `transfers-service`, account ids are opaque: balances and bookings belong to `ledger-service`.
 
-Tests: plain JUnit + AssertJ, no Spring. jqwik property tests for the ledger invariants.
+Tests: plain JUnit + AssertJ, no Spring. Property tests with seeded random sequences for the ledger invariants
+(`LedgerPropertyTest`).

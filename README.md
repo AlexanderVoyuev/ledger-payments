@@ -35,11 +35,12 @@ Each feature starts as a spec with rules and examples, and its acceptance tests 
 | [Posting history](docs/specs/posting-history.md) | `ledger-service` | implemented |
 | [Reverse a journal entry](docs/specs/reverse-journal-entry.md) | `ledger-service` | implemented |
 | [Publish journal entries](docs/specs/publish-journal-entries.md) | `ledger-service` | implemented |
+| [Keep the ledger correct under load](docs/specs/ledger-under-load.md) | `ledger-service` | implemented, as tests |
 | [Send a transfer](docs/specs/send-transfer.md) | `transfers-service` | agreed, not implemented |
 | [Reverse a transfer](docs/specs/reverse-transfer.md) | `transfers-service` | agreed, not implemented |
 | [Sign in](docs/specs/sign-in.md) | `api-gateway` | implemented, except two examples that wait for `transfers-service` |
 
-Next: the ledger's concurrency and property tests, then transfers with fee, idempotency and recovery after a timeout, then
+Next: transfers with fee, idempotency and recovery after a timeout, then
 the UI.
 
 ## What the ledger guarantees

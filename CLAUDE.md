@@ -227,9 +227,11 @@ reversal, a record of its own, is pending.
 Rules 1, 2 and 5 are implemented and tested in `ledger-service` (`SignInIT`), Rules 3, 4, 6 and 7 in both services: each has a `SignInIT`.
 Rule 5 checks for transfers only that the permission is in the token, until `transfers-service` is built, and the counter-example of Rule 6
 with a PENDING transfer and the example of Rule 7 wait for it. Nothing else is built yet.
+`docs/specs/ledger-under-load.md` is agreed (2026-12-28), with Q1 to Q5; Rules 1 to 4 are implemented as tests only, because it adds no
+behaviour: `LedgerUnderLoadIT` for Rules 1 to 3 and `LedgerPropertyTest` for Rule 4. Step 1 of the build order is complete.
 Update this section when a spec or rule changes state.
 
-Not in the build yet; add each with the first code that needs it: Resilience4j, OpenTelemetry and Jaeger, `integrationTest`, jqwik, WireMock
+Not in the build yet; add each with the first code that needs it: Resilience4j, OpenTelemetry and Jaeger, `integrationTest`, WireMock
 (so far only in `api-gateway`), Toxiproxy, contract tests. `ledger_owner` owns `ledger_db` and runs its migrations; `ledger-service`
 connects as `ledger_app`, and so do the tests (`TestcontainersConfiguration`). A test that starts the whole service also imports
 `KafkaTestcontainersConfiguration`, because the outbox relay runs in it.
