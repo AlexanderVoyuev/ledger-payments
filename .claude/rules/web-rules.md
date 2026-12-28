@@ -59,8 +59,13 @@ recovery job retries it without a user (`book-journal-entry.md` Q11). The caller
 from. Funding from SETTLEMENT needs `ledger:admin` (Q12). A sign-in with `ledger:admin` and any customer scope may do neither: it is
 misconfigured (`sign-in.md` Q14).
 
-The gateway and every service each check that a token is genuine, current and ours (its `aud` names `ledger-payments`); only the service
-checks scopes and the owner (`sign-in.md` Q6). A service's token names it by a fixed name such as `transfers-service`, never by a generated
-id: that name is part of the key that stops a double booking (Q4).
+The gateway and every service each check that a token is genuine, current and ours (its `aud` names `ledger-payments`), with no extra time
+once it has expired (`sign-in.md` Q15); only the service checks scopes and the owner (Q6). A service's token names it by a fixed name such
+as `transfers-service`, never by a generated id: that name is part of the key that stops a double booking (Q4).
+
+A service waits at most 1.5 seconds for the identity provider's keys (`identity-provider` in `application.yaml`). Then it goes on with the
+last keys it got, however old (`IdentityProviderKeysClient`, `sign-in.md` Rule 7). It answers 503 only if it never got any, or if the token
+is signed with a key that is not among them, because nobody knows then whether the token is good (Q10). The wait must stay below the
+gateway's 2 seconds for a service, or the caller gets the gateway's own error instead.
 
 Tests: `@WebMvcTest` for one controller. See `test-rules.md`.
