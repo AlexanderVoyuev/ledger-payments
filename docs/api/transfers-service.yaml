@@ -1,0 +1,254 @@
+openapi: 3.1.0
+info:
+  title: transfers-service
+  version: 0.0.1
+  description: |
+    Describes only what the code implements.
+
+    Not built yet (send-transfer.md):
+    - `traceId` in error bodies
+security:
+  - customerToken: []
+paths:
+  /api/v1/transfers:
+    post:
+      summary: Send money to another account
+      description: >-
+        The sender is the customer who signed in, never someone the request names. The money moves as one booking in
+        `ledger-service`
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: >-
+            A unique value the client creates for one intended transfer and sends again on every retry; never blank. Keys are
+            separate per customer and remembered for 24 hours (Rule 5)
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fromAccountId, toAccountId, amountMinor, currency]
+              properties:
+                fromAccountId:
+                  description: One of the sender's own accounts
+                  type: string
+                  format: uuid
+                toAccountId:
+                  description: An open account of any customer, in the same currency, and not `fromAccountId` itself
+                  type: string
+                  format: uuid
+                amountMinor:
+                  description: >-
+                    What the receiver gets, in minor units, without a decimal point (Q15). The sender pays the fee of 0.50 on
+                    top (Rule 4). With it, a transfer debits at most 1,000,000.00 (Rule 3, Q12)
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  maximum: 99999950
+                  examples: [5000]
+                currency:
+                  type: string
+                  enum: [EUR, USD]
+      responses:
+        "201":
+          description: The transfer is COMPLETED, and the money has moved
+          headers:
+            Location:
+              $ref: "#/components/headers/Location"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/Idempotent-Replayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Transfer"
+        "202":
+          description: >-
+            The transfer is PENDING: the ledger was asked, but did not answer in time. The money may have moved, so this is
+            not a failure (Rule 6). Or it is a repeat, and the transfer is still REQUESTED: the earlier request with this key has
+            not finished within 1.5 seconds, for example after a crash (Q17)
+          headers:
+            Location:
+              $ref: "#/components/headers/Location"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/Idempotent-Replayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Transfer"
+        "400":
+          description: >-
+            The Idempotency-Key header is missing, blank or longer than 255 characters (Rule 5), the body is missing or not a
+            valid transfer, both accounts are the same (Rule 2), or the amount is outside its limits or has a decimal point
+            (Rule 3) (`VALIDATION_FAILED`). No transfer is created
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: No token, or an invalid one (`UNAUTHENTICATED`). No transfer is created
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The token lacks the `transfers:write` scope (`MISSING_PERMISSION`). No transfer is created
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: >-
+            The sender has no such account, whether it is someone else's or does not exist (Rule 1), or the receiver's is not a
+            customer's, whether it is the bank's or does not exist (Rule 2) (`ACCOUNT_NOT_FOUND`, Q14): no transfer is created.
+            Or the customer already used the key for another transfer (`IDEMPOTENCY_KEY_REUSED`, Rule 5): nothing is sent.
+            Or the ledger refused the booking (`INSUFFICIENT_FUNDS`, `ACCOUNT_CLOSED`, `CURRENCY_MISMATCH`): the transfer is kept as REJECTED, nothing is booked, and `transferId` names it (Q2)
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/Idempotent-Replayed"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: >-
+            The token cannot be checked, because the identity provider is down (sign-in.md Q10), or the accounts cannot be
+            checked, because the ledger does not answer or cannot name its fee accounts (send-transfer.md Q13) (`TEMPORARILY_UNAVAILABLE`). No transfer is
+            created
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /api/v1/transfers/{id}:
+    get:
+      summary: Look up a transfer
+      description: The transfer as it is now. Only its sender sees it, not the receiver (Rule 7)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The transfer, in any state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Transfer"
+        "400":
+          description: The id is not a UUID (`VALIDATION_FAILED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: No token, or an invalid one (`UNAUTHENTICATED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The token lacks the `transfers:read` scope (`MISSING_PERMISSION`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such transfer, or another customer sent it; the two look the same (`TRANSFER_NOT_FOUND`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: The token cannot be checked, because the identity provider is down (sign-in.md Q10) (`TEMPORARILY_UNAVAILABLE`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+components:
+  securitySchemes:
+    customerToken:
+      description: A customer's token from Keycloak. Its `sub` is the customer id, a UUID
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  headers:
+    Location:
+      description: Path of the transfer
+      schema:
+        type: string
+    Idempotent-Replayed:
+      description: >-
+        `true` when an earlier request with this key created the transfer, so nothing new was sent; absent otherwise. The
+        answer shows the transfer as it is now, not the first response again (Rule 5, Q9)
+      schema:
+        type: string
+        enum: ["true"]
+  schemas:
+    Transfer:
+      type: object
+      required: [id, state, fromAccountId, toAccountId, amountMinor, feeMinor, currency, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        state:
+          description: REJECTED only when it is looked up. The answer to sending it is then a problem
+          type: string
+          enum: [REQUESTED, COMPLETED, PENDING, REJECTED]
+        rejectionReason:
+          description: Why the ledger refused the booking. Only for a REJECTED transfer; absent otherwise (Q18)
+          type: string
+          enum: [INSUFFICIENT_FUNDS, ACCOUNT_CLOSED, CURRENCY_MISMATCH]
+        fromAccountId:
+          type: string
+          format: uuid
+        toAccountId:
+          type: string
+          format: uuid
+        amountMinor:
+          description: What the receiver gets, in minor units
+          type: integer
+          format: int64
+        feeMinor:
+          description: >-
+            What the sender pays on top, in minor units of the same currency: 50, or 0 when the balance was at most the fee
+            and the transfer sends all of it (Rule 4, Q7)
+          type: integer
+          format: int64
+          minimum: 0
+          examples: [50]
+        currency:
+          type: string
+          enum: [EUR, USD]
+        createdAt:
+          description: When the customer asked for it, in UTC
+          type: string
+          format: date-time
+    Problem:
+      description: RFC 9457 problem details
+      type: object
+      required: [title, status, detail, instance, code]
+      properties:
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+          enum: [VALIDATION_FAILED, UNAUTHENTICATED, MISSING_PERMISSION, ACCOUNT_NOT_FOUND, IDEMPOTENCY_KEY_REUSED, INSUFFICIENT_FUNDS, ACCOUNT_CLOSED, CURRENCY_MISMATCH, TRANSFER_NOT_FOUND, TEMPORARILY_UNAVAILABLE]
+        transferId:
+          description: The REJECTED transfer; only when the ledger refused the booking
+          type: string
+          format: uuid

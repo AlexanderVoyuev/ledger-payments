@@ -12,8 +12,10 @@ paths:
 
 - Implements outbound ports only. JPA entities, Spring Data repositories and adapters are package-private and map to and from domain records.
 - In `ledger-service`, accounts use JPA and bookings use `JdbcClient` with explicit SQL (locks, batch inserts).
-- `transfers-service` uses jOOQ with Kotlin code generated from the Flyway schema, and no JPA (ADR 7). Locks and conflicts are explicit in
-  the SQL: `INSERT … ON CONFLICT DO NOTHING` for keys, `FOR UPDATE SKIP LOCKED` for the recovery job and the outbox relay.
+- `transfers-service` uses jOOQ with Kotlin code generated from the Flyway schema, and no JPA (ADR 7). The generated code is committed in
+  `src/generated/kotlin`: never edit it. After a migration changes, run `./gradlew :transfers-service:updateJooq`; `check` fails if it is
+  out of date. Locks and conflicts are explicit in
+  the SQL: `INSERT … ON CONFLICT DO UPDATE … WHERE` the old key is forgotten for keys, `FOR UPDATE SKIP LOCKED` for the recovery job and the outbox relay.
 - A JPA entity never writes a balance column.
 - A booking is one transaction, in this order: claim the caller's request id with `INSERT INTO journal_entry … ON CONFLICT DO NOTHING`
   (ADR 9), lock the accounts with `SELECT … FOR UPDATE` **in sorted account-id order**, check the balance, write the postings (with
@@ -42,6 +44,8 @@ paths:
   (`posting_seq_unique`), with its sequence's cache of 1 (ADR 10), and the same for
   `outbox_event.seq`, whose rows the service may mark as published but never change, the trigger that
   refuses to delete an unpublished event (`outbox_event_only_published_deleted`), and the TCP settings on the database (keepalive and
-  `tcp_user_timeout`), which free the locks of a host that disappeared (ADR 11).
+  `tcp_user_timeout`), which free the locks of a host that disappeared (ADR 11). In `transfers-service`: the primary key of
+  `transfer_request` (customer and key), which lets one of two simultaneous requests in, and its deferred foreign key to `transfer`, so no
+  key is kept without its transfer (`send-transfer.md` Rule 5).
 
 Tests: `@DataJpaTest` on PostgreSQL through Testcontainers, never H2. See `test-rules.md`.

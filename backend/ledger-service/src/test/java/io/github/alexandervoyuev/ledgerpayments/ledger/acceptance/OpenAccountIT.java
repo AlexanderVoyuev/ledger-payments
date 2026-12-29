@@ -598,6 +598,121 @@ class OpenAccountIT {
 
     }
 
+    @Nested
+    @DisplayName("Rule 8: Must show a customer's account to a trusted service")
+    class Rule8 {
+
+        @ParameterizedTest(name = "{0} asks for {1}: {2}")
+        @CsvSource(delimiter = '|', nullValues = "-", textBlock = """
+                # who asks          | account                                     | outcome            | owner | currency | status | available, minor units
+                transfers-service   | Anna's open EUR account, holding 100.00 EUR | shown              | Anna  | EUR      | OPEN   | 10000
+                transfers-service   | John's closed USD account                   | shown              | John  | USD      | CLOSED | 0
+                transfers-service   | a fee account                               | account not found  | -     | -        | -      | -
+                transfers-service   | a settlement account                        | account not found  | -     | -        | -      | -
+                # the same answer as above
+                transfers-service   | does not exist                              | account not found  | -     | -        | -      | -
+                Anna                | Anna's open EUR account, holding 100.00 EUR | missing permission | -     | -        | -      | -
+                someone             | Anna's open EUR account, holding 100.00 EUR | not signed in      | -     | -        | -      | -
+                """)
+        void showsACustomersAccountToATrustedService(String whoAsks, String account, String outcome, String owner,
+                String currency, String status, Long availableMinor) {
+            String anna = UUID.randomUUID().toString();
+            String john = UUID.randomUUID().toString();
+            String accountId = switch (account) {
+                case "Anna's open EUR account, holding 100.00 EUR" -> {
+                    String annas = openAccountId(anna, "EUR");
+                    fundWith100Euros(annas);
+                    yield annas;
+                }
+                case "John's closed USD account" -> {
+                    String johns = openAccountId(john, "USD");
+                    closeAccount(john, johns);
+                    yield johns;
+                }
+                case "a fee account" -> bankAccountId("FEE");
+                case "a settlement account" -> bankAccountId("SETTLEMENT");
+                case "does not exist" -> UUID.randomUUID().toString();
+                default -> throw new IllegalArgumentException(account);
+            };
+            HttpHeaders signIn = new HttpHeaders();
+            switch (whoAsks) {
+                case "transfers-service" -> signIn.setBearerAuth(TestTokens.serviceTokenFor("transfers-service"));
+                case "Anna" -> signIn.setBearerAuth(TestTokens.tokenFor(anna));
+                case "someone" -> { }
+                default -> throw new IllegalArgumentException(whoAsks);
+            }
+
+            MvcTestResult response = mvc.get().uri("/internal/customer-accounts/{id}", accountId)
+                    .headers(signIn)
+                    .exchange();
+
+            switch (outcome) {
+                case "shown" -> {
+                    assertThat(response).hasStatus(200);
+                    JsonNode shown = body(response);
+                    assertThat(shown.required("id").asString()).isEqualTo(accountId);
+                    assertThat(shown.required("ownerId").asString()).isEqualTo(owner.equals("Anna") ? anna : john);
+                    assertThat(shown.required("currency").asString()).isEqualTo(currency);
+                    assertThat(shown.required("status").asString()).isEqualTo(status);
+                    assertThat(shown.required("availableBalanceMinor").longValue()).isEqualTo(availableMinor);
+                }
+                case "account not found" -> {
+                    assertRefused(response, 404, "ACCOUNT_NOT_FOUND");
+                    // Only the id the caller sent may differ, so a bank account cannot be told from a missing one.
+                    assertThat(body(response).path("detail").asString())
+                            .isEqualTo("Account " + accountId + " was not found");
+                }
+                case "missing permission" -> assertRefused(response, 403, "MISSING_PERMISSION");
+                case "not signed in" -> assertRefused(response, 401, "UNAUTHENTICATED");
+                default -> throw new IllegalArgumentException(outcome);
+            }
+        }
+
+        private void assertRefused(MvcTestResult response, int status, String code) {
+            assertThat(response).hasStatus(status);
+            assertThat(body(response).path("code").asString()).isEqualTo(code);
+            assertThat(body(response).has("ownerId")).isFalse();
+            assertThat(body(response).has("availableBalanceMinor")).isFalse();
+        }
+
+        private String openAccountId(String customerId, String currency) {
+            MvcTestResult opened = openAccount(customerId, currency);
+            assertThat(opened).hasStatus(201);
+            return body(opened).required("id").asString();
+        }
+
+        private void closeAccount(String customerId, String accountId) {
+            assertThat(mvc.post().uri("/api/v1/accounts/{id}/close", accountId)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestTokens.tokenFor(customerId))
+                    .header(IDEMPOTENCY_KEY, UUID.randomUUID().toString())
+                    .exchange()).hasStatus(200);
+        }
+
+        /** The first money: a bank officer books it from SETTLEMENT ({@code book-journal-entry.md} Rule 7). */
+        private void fundWith100Euros(String accountId) {
+            assertThat(mvc.post().uri("/internal/bookings")
+                    .header(HttpHeaders.AUTHORIZATION,
+                            "Bearer " + TestTokens.officerTokenFor(UUID.randomUUID().toString()))
+                    .header(IDEMPOTENCY_KEY, UUID.randomUUID().toString())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""
+                            {"kind": "FIRST_MONEY", "postings": [
+                              {"accountId": "%s", "amountMinor": -10000, "currency": "EUR"},
+                              {"accountId": "%s", "amountMinor": 10000, "currency": "EUR"}]}"""
+                            .formatted(bankAccountId("SETTLEMENT"), accountId))
+                    .exchange()).hasStatus(201);
+        }
+
+        private String bankAccountId(String kind) {
+            MvcTestResult found = mvc.get().uri("/internal/accounts?kind={kind}&currency=EUR", kind)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestTokens.serviceTokenFor("transfers-service"))
+                    .exchange();
+            assertThat(found).hasStatus(200);
+            return body(found).required("items").get(0).required("id").asString();
+        }
+
+    }
+
     private MvcTestResult openAccount(String customerId, String currency) {
         return openAccount(customerId, UUID.randomUUID().toString(), currency);
     }

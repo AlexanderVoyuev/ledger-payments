@@ -39,9 +39,9 @@ model is plain Kotlin. Do not use Ktor, WebFlux, coroutines or R2DBC.
 | Language and runtime | Kotlin 2.4 on the Java 25 toolchain | Context parameters are stable in 2.4. Use them sparingly, for example for a `Clock`. |
 | Framework | Spring Boot 4.2 (Spring Framework 7), `kotlin("plugin.spring")` | JSpecify gives Spring APIs null-safe Kotlin types. Constructor injection only. |
 | Web | Spring MVC with `spring.threads.virtual.enabled=true` | Blocking code on virtual threads, so `@Transactional` and locks behave predictably. |
-| Persistence | PostgreSQL, Flyway, jOOQ 3.21 with Kotlin code generated from the Flyway schema | Every lock is visible in the SQL: `INSERT … ON CONFLICT DO NOTHING`, `FOR UPDATE SKIP LOCKED`. |
+| Persistence | PostgreSQL, Flyway, jOOQ 3.21 with Kotlin code generated from the Flyway schema | Every lock is visible in the SQL: `INSERT … ON CONFLICT DO UPDATE … WHERE`, `FOR UPDATE SKIP LOCKED`. |
 | Domain model | `@JvmInline value class` for ids, `data class Money`, `sealed interface` for states and results | Only the JDK and the Kotlin standard library. |
-| Calls to `ledger-service` | Spring HTTP interface clients (`RestClient`) with Resilience4j | Connect 500 ms, read 2 s, at most 3 retries with jittered backoff, a circuit breaker (`integration-rules.md`). |
+| Calls to `ledger-service` | Spring HTTP interface clients (`RestClient`) with Resilience4j | Connect 500 ms, read 2 s, and 1.5 s for all calls of a customer's request, without retries (`send-transfer.md` Q16); the recovery job retries with jittered backoff; a circuit breaker (`integration-rules.md`). |
 | Events | Transactional outbox and a polling relay to `transfers.events`, through Spring Kafka | Arrives with the events story, as CLAUDE.md says: added with the first code that needs it. |
 | Serialization | Jackson 3 with `jackson-module-kotlin` | One JSON contract with the Java services. Event schemas live in `events-contract`; no domain classes are shared. |
 | Errors | RFC 9457 `ProblemDetail` with `code` and `traceId` | The same codes and mapping as the other services (`web-rules.md`). |
@@ -57,8 +57,8 @@ The same layout and package root as every service (CLAUDE.md, "Architecture"), w
 
 ```
 backend/transfers-service/src/main/kotlin/io/github/alexandervoyuev/ledgerpayments/transfers/
-├── domain/model/              Transfer, TransferState, Money, ids, Fee, TransferRejection
-├── domain/service/            business rules in plain classes, such as the fee rule
+├── domain/model/              Transfer, TransferState, Money, ids, Fee with the fee rule, TransferRejection
+├── domain/service/            business rules in plain classes that belong to no single model class; none yet
 ├── application/port/in/       SendTransferUseCase, FindTransferQuery, RecoverPendingTransfersUseCase
 ├── application/port/out/      TransferRepository, LedgerClient (accounts and bookings), later OutboxPort
 ├── application/service/       @Service + @Transactional, orchestration only
@@ -118,21 +118,29 @@ The flow follows CLAUDE.md and `send-transfer.md` Q1: `transfers-service` asks `
 database transaction is never held open across an HTTP call.
 
 1. `POST /api/v1/transfers`, routed by the gateway, with an `Idempotency-Key` header.
-2. Check the request: the amount is above zero, the currency is known, sender and receiver differ. Ask `ledger-service` for both accounts
-   (owner, status, currency). The sender must be Anna's, and the receiver a customer account; otherwise "account not found", and nothing
-   is stored.
-3. **Transaction 1:** claim the key for the customer with `INSERT … ON CONFLICT DO NOTHING`. If it exists with the same body, return the
-   transfer's current state, marked as a repeat (`send-transfer.md` Q9); with another body, refuse it as "key already used". Otherwise
-   calculate the fee (0.50 in the transfer's currency, or none when the balance is below the fee and the transfer sends all of it, Q7),
+2. Check the request: the amount is above zero, the currency is known, sender and receiver differ. Then look the key up. If the customer
+   already used it, answer as step 3 does for a key that exists, without asking the ledger. Otherwise ask `ledger-service` for both accounts
+   (owner, status, currency, available balance) with `GET /internal/customer-accounts/{id}` and the service's own identity
+   (`open-account.md` Rule 8). The sender must be Anna's, and the receiver a customer account; otherwise "account not found", and
+   nothing is stored. If the ledger does not answer, the answer is 503 `TEMPORARILY_UNAVAILABLE`, nothing is stored, and the key stays
+   unused (`send-transfer.md` Q13).
+3. **Transaction 1:** claim the key for the customer with `INSERT … ON CONFLICT DO UPDATE`, which replaces only a key
+   that was forgotten after 24 hours; the look-up in step 2 does not replace this, because two identical requests can both pass it. If it
+   exists with the same body, return the transfer's current state, marked as a repeat (`send-transfer.md` Q9); with another body, refuse
+   it as "key already used". A retry that finds the transfer still REQUESTED waits first, see "A retry at the same moment". Otherwise
+   calculate the fee (0.50 in the transfer's currency, or none when the balance is at most the fee and the transfer sends all of it, Q7),
    pick the fee sub-account from the transfer id, and insert the transfer as REQUESTED. Commit.
 4. **Call** `POST /internal/bookings` with `Idempotency-Key` = the transfer id and the postings: sender −(amount + fee), receiver
    +amount, fee sub-account +fee (no fee posting when the fee is zero). It uses the service's own identity.
 5. **Transaction 2:** booked → COMPLETED; refused (insufficient funds, account closed, currency mismatch) → REJECTED with its reason;
    timeout, connection failure or open circuit → PENDING, answered as accepted but not finished. The update only moves a transfer that is
-   still REQUESTED or PENDING, so a late answer cannot overwrite the recovery job. Store the answer with the key.
+   still REQUESTED or PENDING, so a late answer cannot overwrite the recovery job.
 6. **Recovery job:** takes PENDING transfers, and REQUESTED ones older than a minute (left by a crash between steps 3 and 4), with
    `FOR UPDATE SKIP LOCKED`. It calls step 4 again with the same transfer id, then commits step 5. It keeps trying with growing pauses
    until the ledger answers, and alerts after one hour; it never marks a transfer REJECTED without the ledger's answer (Q10).
+   The times (decided 2026-12-29, `RecoverySchedule`): a PENDING transfer is due 5 seconds after it was created, then after pauses of
+   10, 20 and 40 seconds, and from then on every minute. One `UPDATE` takes a transfer and sets its next time, so no other job takes it
+   meanwhile, no transaction is open while the ledger is asked, and a transfer whose job crashed comes back by itself.
 7. A retry by the customer never calls `ledger-service`. It returns the transfer's current state, so the recovery job is the only thing
    that finishes a PENDING transfer, and `ledger-service` books each transfer at most once anyway (`book-journal-entry.md` Rule 5).
 
@@ -141,14 +149,30 @@ publishes it to `transfers.events`, keyed by the transfer id.
 
 ### Concurrency and consistency
 
-- **Idempotency:** a key unique per customer, claimed by the database, with the stored answer. 20 identical requests at once create one
+- **Idempotency:** a key unique per customer, claimed by the database, and kept with its transfer. 20 identical requests at once create one
   transfer (`test-rules.md`, "Parallel duplicates").
+- **A retry at the same moment** (decided 2026-12-29): both requests get the same answer (`send-transfer.md` Q17), so a retry that finds
+  the transfer REQUESTED looks it up again every 50 ms. It stops 1.5 seconds after the transfer was created, the limit of Q16, and then
+  answers with the state it finds (Q9); both times are set in `application.yaml` (`transfer.ledger-wait`). So a retry after a crash does not wait. No transaction or lock is held meanwhile, and the ledger
+  is not asked. Rejected: a lock that the first request holds until it is finished, because that keeps a transaction open across the HTTP
+  call; and `LISTEN/NOTIFY`, which needs a connection of its own to save at most 50 ms.
 - **One booking per transfer:** the transfer id is the booking's request id in `ledger-service`, so retries by the request and by the
   recovery job meet at the same booking.
 - **No dual writes:** a state change and its event commit together through the outbox.
-- **State updates:** a `version` column and a guarded `UPDATE … WHERE state IN (…)`, so two finishers cannot both move a transfer.
+- **State updates:** a guarded `UPDATE … WHERE state IN (…)`, so two finishers cannot both move a transfer.
 - **Isolation:** `READ COMMITTED` and explicit row locks. Accounts are locked only in `ledger-service`, in sorted id order; this service
   locks no accounts.
+
+### jOOQ code generation
+
+Decided on 2026-12-28: the generated Kotlin code is **committed**, in `transfers-service/src/generated/kotlin`. After a migration changes,
+`./gradlew :transfers-service:updateJooq` migrates a Testcontainers PostgreSQL with Flyway, generates from it and replaces the committed
+code. `checkJooq`, a part of `check`, generates again and fails if the result differs, so CI and a local `check` both catch code that is
+out of date. `bootJar`, which the `Dockerfile` runs, only compiles the code, so it needs no database.
+
+The reason is the `Dockerfile`: it builds the jar inside `docker build`, where Testcontainers finds no Docker daemon. Rejected: building
+the jar outside `docker build`, because then `docker compose up --build` alone no longer starts the backend, and one service would be
+built differently from the others.
 
 ### Testing
 
@@ -189,7 +213,8 @@ Positive:
 
 Negative:
 
-- jOOQ code generation adds a build step: Flyway migrates a Testcontainers database, then jOOQ generates from it.
+- jOOQ code generation adds a step after every migration: regenerate and commit. CI catches a forgotten one, and generated code shows up
+  in diffs.
 - `persistence-rules.md` and `test-rules.md` gain Kotlin and jOOQ variants beside the Java and JPA ones.
 - Coroutines are not shown. If needed, they can appear later in a non-critical component.
 - The polling outbox relay adds some latency (about 100–500 ms) compared with change data capture.
@@ -198,14 +223,20 @@ Negative:
 
 - [x] A Kotlin convention plugin in `backend/buildSrc` (Kotlin, `plugin.spring`, jOOQ, detekt, ktlint, Kover), and
       `transfers-service` moved to it. Its Java skeleton is Kotlin, `HexagonalArchitectureTests` included (2026-12-28).
-- [ ] jOOQ code generation, with the first migration of `transfers-service`: until then there is no schema to generate from. It
-      needs a decision first. The `Dockerfile` builds the jar inside `docker build`, where Testcontainers finds no Docker daemon,
-      so generating from a Testcontainers database would break the image build. Options: commit the generated code and check in CI
-      that it is current, or build the jar outside `docker build`.
+- [x] jOOQ code generation and its check, with the first migration of `transfers-service` (2026-12-28), see "jOOQ code generation" above.
+- [x] How long a customer waits for the ledger. The gateway gives a service 2 seconds (`api-gateway`, `read-timeout`), but one call to the
+      ledger may take 2 seconds, and it is retried. A transfer makes three calls one after the other (two accounts and the booking), and
+      the first one in a currency a fourth, for the fee accounts. Anna would then get the gateway's error and not "PENDING". Decided on
+      2026-12-29 (`send-transfer.md` Q16), to be built with Rule 6: one deadline of 1.5 seconds for all calls to the ledger within a
+      customer's request, and no retries within it; those are left to the recovery job.
 - [ ] detekt 2.0 stable instead of the alpha, once it is released.
-- [ ] How `transfers-service` learns the fee sub-account ids in `ledger-service`. Proposed: an internal read of the fee sub-accounts per
-      currency, cached at start-up. To be settled before the fee rule is built.
-- [ ] The property test for "at most one transfer and one booking per key" before the first transfer rule.
+- [x] How `transfers-service` learns the fee sub-account ids in `ledger-service`: from `GET /internal/accounts?kind=FEE&currency=EUR`, on
+      the first transfer in a currency, and then it keeps them in memory (`LedgerHttpClient`, 2026-12-29). Not at start-up, as first
+      proposed, because the service must start while the ledger is down. A failed look-up is not kept: that transfer gets 503
+      (`send-transfer.md` Q13) and the next one asks again. A new fee account is used after a restart.
+- [x] The property test for "at most one transfer and one booking per key", with `send-transfer.md` Rule 5 (`SendTransferPropertyTest`,
+      2026-12-29). It plays sequences of requests one after the other against the real key store; requests at the same moment are left
+      to `SendTransferIT`.
 - [ ] Event schemas in `events-contract` with the events story.
 
 ## References

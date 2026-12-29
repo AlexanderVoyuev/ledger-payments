@@ -70,6 +70,8 @@ As a bank customer, I want to open an account in a chosen currency and see its b
 - Decided (Q5): a list of the customer's own accounts is the next story.
 - Note from `sign-in.md` (Q7, 2026-12-26): reading an account needs the permission to read accounts. A sign-in without it is refused as
   "missing permission".
+- Note (2026-12-28): a trusted service may read any customer's account on the internal network (Rule 8). Among customers, this rule stays as
+  it is.
 
 ## Rule 5: Must open at most one account per request key and customer
 
@@ -126,3 +128,25 @@ The default limit is 5 accounts per currency.
   to reading it.
 - Note from `close-account.md` (2026-12-20): "first account in a currency" means the first *open* one. When the default closes, the open
   account in the currency opened earliest becomes the default (`close-account.md` Rule 6).
+
+## Rule 8: Must show a customer's account to a trusted service
+
+Added on 2026-12-28 for `send-transfer.md`: before `transfers-service` stores a transfer, it checks that the sender's account is Anna's and
+that the receiver's is a customer's. Rule 4 shows an account only to its owner, so it cannot answer for John's account.
+
+| Who asks | Account | Outcome |
+|---|---|---|
+| `transfers-service` | Anna's open EUR account, holding 100.00 EUR | shown: owner Anna, EUR, open, available 100.00 EUR |
+| `transfers-service` | John's closed USD account | shown: owner John, USD, closed, available 0.00 USD |
+| `transfers-service` | a bank account, such as a fee or settlement account | "account not found" |
+| `transfers-service` | does not exist | "account not found", the same answer as above |
+| Anna, with her own sign-in | her own account | refused: "missing permission" |
+| someone not signed in | Anna's account | refused as not signed in |
+
+- Decided (Q11, 2026-12-28): `ledger-service` answers this on the internal network only, to a service that signs in as itself with the
+  permission to book, as for booking (`book-journal-entry.md` Q11). This is a second exception to "services forward the user's sign-in":
+  Anna's sign-in cannot read John's account. The calling service must not pass the owner, status or balance on to a customer who does not
+  own the account. Rejected: a public lookup of another customer's account, which would break Rule 4.
+- Decided (Q12, 2026-12-28): it is separate from the internal read of the bank's own accounts, which never shows a customer's account. A
+  caller then cannot take a fee account for a customer's.
+- The answer is what was true when it was read, and holds nothing. The booking checks status, currency and balance again under its locks.

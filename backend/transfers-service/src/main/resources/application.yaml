@@ -8,9 +8,60 @@ spring:
     url: jdbc:postgresql://localhost:5432/transfers_db
     username: transfers_app
     password: transfers_app
+  # Keycloak, as customers reach it: every token names this address (sign-in.md Q1). A token must also be meant for our API,
+  # not for another application that uses the same Keycloak (Rule 3).
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: http://localhost:8180/realms/ledger-payments
+          # With the issuer alone, Spring asks Keycloak where its keys are, and after a restart while Keycloak is down the caller
+          # is told "not signed in" instead of "try again later" (Q10).
+          jwk-set-uri: ${spring.security.oauth2.resourceserver.jwt.issuer-uri}/protocol/openid-connect/certs
+          audiences: ledger-payments
+      # This service's own sign-in, to ask ledger-service. For local use only: the secret is not one.
+      client:
+        registration:
+          ledger-service:
+            provider: keycloak
+            client-id: transfers-service
+            client-secret: transfers-service
+            authorization-grant-type: client_credentials
+        provider:
+          keycloak:
+            token-uri: ${spring.security.oauth2.resourceserver.jwt.issuer-uri}/protocol/openid-connect/token
   threads:
     virtual:
       enabled: true
+  # Jackson would cut an amount of 50.5 cents to 50 and move the wrong amount (send-transfer.md Q15).
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+    # It would also read a currency of 1 as the second one in the enum, USD (send-transfer.md Rule 3).
+    datatype:
+      enum:
+        fail-on-numbers-for-enums: true
+
+# What the bank charges for a transfer, in minor units of its currency: 0.50 EUR or 0.50 USD (send-transfer.md Q6).
+transfer:
+  fee-minor: 50
+  # How long a customer waits for everything a request asks the ledger (send-transfer.md Q16), and a retry for a first request
+  # that is still being booked (Q17). Less than the 2 seconds that the gateway waits for a service.
+  ledger-wait:
+    at-most: 1500ms
+    look-every: 50ms
+
+# How long to wait for Keycloak's keys. Together less than the 2 seconds that the gateway waits for a service, so that
+# the caller gets this service's answer and not the gateway's own error (sign-in.md Rule 7).
+identity-provider:
+  connect-timeout: 500ms
+  read-timeout: 1s
+
+# Override the address with LEDGERSERVICE_URL. The timeouts are for one request to the ledger, or to sign in for it.
+ledger-service:
+  url: http://localhost:8081
+  connect-timeout: 500ms
+  read-timeout: 2s
 
 management:
   endpoints:

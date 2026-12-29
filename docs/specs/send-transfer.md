@@ -20,7 +20,7 @@ at once and I know whether it went through.
 - Out of scope, each its own story: reversal, publishing transfer events, listing a customer's transfers, transfers between currencies
   (Phase 2), payouts to other banks (Phase 2), limits per day and AML checks (Phase 3), and contract tests (open question 5 in CLAUDE.md).
 - Notes from earlier specs that this story must settle: the fee for USD (`open-account.md` Rule 1, Q6 here), and a way to empty an
-  account that holds less than the fee (`close-account.md` Rule 1, Q7 here).
+  account that holds no more than the fee (`close-account.md` Rule 1, Q7 here).
 - Open questions in CLAUDE.md: this story settles 3 (who calculates the fee, Q5). It does not touch 4 (key of `ledger.entries`) or 5.
 - Decided (Q1, 2026-12-21): `transfers-service` asks `ledger-service` to book and waits for the answer, as CLAUDE.md and
   `book-journal-entry.md` say. Anna usually learns at once that the transfer is COMPLETED or REJECTED; only when the answer does not come
@@ -44,6 +44,10 @@ at once and I know whether it went through.
   currency mismatch) become a REJECTED transfer Anna can look up. Invalid requests, "not signed in", "missing permission" and "account not
   found" create no transfer, as for opening accounts. "Account not found" for the sender means it is not Anna's, and keeping a transfer
   from someone else's account would leak that it was tried.
+- Decided (Q14, 2026-12-28): "account not found", for the sender (this rule) and the receiver (Rule 2), is answered as 422
+  `ACCOUNT_NOT_FOUND`, as for a booking (`book-journal-entry.md` Q18): the account is named in the request, not in the path. A REJECTED
+  transfer is answered as 422 with the code of its reason and its `transferId`, so Anna can look it up. Rejected: 404, as the older
+  design document says, which a client could mistake for a wrong URL.
 
 ## Rule 2: Must send only to an open customer account in the same currency
 
@@ -75,6 +79,8 @@ at once and I know whether it went through.
 | 999,999.51 EUR | refused: the debit with the fee is above 1,000,000.00 EUR; no transfer |
 | 999,999.51 USD from a USD account | refused; the same limit in USD; no transfer |
 | no amount, or no currency | refused; no transfer |
+| 50.5 cents, or 5000.0 cents | refused; no transfer |
+| a currency that is not a code, such as 1 | refused; no transfer |
 | 50.00 USD from a EUR account | REJECTED: "currency mismatch"; nothing booked |
 
 - Decided (Q12, 2026-12-21): a transfer debits at most 1,000,000.00 in its currency, fee included, so the largest amount Anna can send
@@ -82,6 +88,10 @@ at once and I know whether it went through.
   stored, and the key is not used up. `ledger-service` has its own, wider cap on every posting (`book-journal-entry.md` Q14). Limits per
   day stay in Phase 3. Rejected: limiting the amount alone with the fee on top, and storing a REJECTED transfer (it would need a new
   rejection reason and error code).
+- Decided (Q15, 2026-12-28): an amount is a whole number of minor units, written without a decimal point. Anything else is an invalid
+  request. Before, 50.5 was cut to 50, so someone who sent 50.75 and meant euros would have moved 0.50 EUR and been told it went well.
+  5000.0 is refused too, so a client that writes amounts with a decimal point finds out at its first request. Rejected: rounding, and
+  accepting a decimal amount that happens to be whole.
 
 ## Rule 4: Must charge a flat fee on top of the amount
 
@@ -104,9 +114,13 @@ sub-accounts, chosen from the transfer.
 - Counter-example: The one where Anna holds 0.30 EUR, less than the fee, and sends all of it: Anna −0.30, John +0.30, no fee. She ends at
   0.00 EUR and can close her account (`close-account.md` Rule 1, Q2). Had she sent 0.20 EUR, the fee would apply, and the transfer would be
   REJECTED as "insufficient funds".
-- Decided (Q7, 2026-12-21): no fee when the balance is below the fee and the transfer sends all of it. With 0.50 EUR or more, Anna can
-  always empty the account by sending the balance minus the fee. It costs the bank at most 0.49 EUR per account. Rejected: no fee on any
-  transfer of the whole balance, and lowering the fee to what is left, because anyone could then avoid the fee.
+- Counter-example: The one where Anna holds exactly 0.50 EUR, the same as the fee, and sends all of it: Anna −0.50, John +0.50, no fee.
+- Decided (Q7, 2026-12-21, changed 2026-12-29): no fee when the balance is at most the fee and the transfer sends all of it. With more
+  than 0.50 EUR, Anna can always empty the account by sending the balance minus the fee. It costs the bank at most 0.50 EUR each time an
+  account is emptied. That can repeat, for example when Anna sends the same 0.50 EUR back and forth between two accounts; this is accepted,
+  because at most 0.50 EUR moves each time. First decided as "below the fee", but then an account with exactly 0.50 EUR could not be
+  emptied: the fee left nothing to send. Rejected: no fee on any transfer of the whole balance, and lowering the fee to what is left,
+  because anyone could then avoid the fee.
 
 ## Rule 5: Must create at most one transfer per request key and customer
 
@@ -131,6 +145,11 @@ Anna first sent key K1 to send 50.00 EUR from A1 to John's J1, and transfer T1 w
 - Decided (Q8, 2026-12-21): a REJECTED transfer uses up its key. It is a transfer that exists, and its key returns it; to try again,
   Anna sends a new request with a new key. An app that retries after a lost answer must see the same outcome, not a transfer that was
   refused and then went through. This differs from accounts because a refused transfer is kept and a refused account is not.
+- Decided (Q17, 2026-12-29): a retry that arrives while the first request is still being booked waits for it, so that both get the same
+  answer. It waits until 1.5 seconds after the first request arrived, as long as that request may wait for the ledger (Q16). If the
+  transfer is still not finished then, for example after a crash, the retry gets it as it is: accepted but not finished, in the state
+  REQUESTED, and marked as a repeat (Q9). A retry that arrives later than that does not wait. Rejected: answering at once with the
+  unfinished transfer, because the two answers would differ.
 
 ## Rule 6: Must not treat a late answer from the ledger as a failure
 
@@ -143,6 +162,7 @@ The booking may have happened even when its answer does not arrive in time.
 | booked, answer too late | PENDING | the recovery job asks again with the same transfer; the ledger returns the booking it already made | COMPLETED, booked once |
 | not booked, answer too late | PENDING | the recovery job asks again; the ledger books it | COMPLETED |
 | not booked, the ledger is down | PENDING | the recovery job asks again once the ledger is back | COMPLETED or REJECTED |
+| not asked for: the ledger was already down when the accounts were to be checked | "temporarily unavailable", no transfer | Anna sends it again with the same key once the ledger is back | COMPLETED or REJECTED, as a new request |
 
 - Example: The one where Anna's transfer is PENDING, and before the recovery job retries it she sends all her money elsewhere. The retry
   is refused as "insufficient funds", and the transfer ends REJECTED with nothing booked.
@@ -155,6 +175,20 @@ The booking may have happened even when its answer does not arrive in time.
 - Decided (Q10, 2026-12-21): the recovery job keeps trying until the ledger answers, with growing pauses. After one hour without an
   answer, a bank officer is alerted; the transfer stays PENDING. It is never REJECTED without the ledger's answer, because the money may
   have moved.
+- Example: The one where Anna's transfer T1 is COMPLETED, the ledger goes down, and she sends the same request with K1 again. She gets T1,
+  COMPLETED, marked as a repeat.
+- Decided (Q13, 2026-12-28): the key is looked up first, before the ledger is asked about the accounts, so a repeat is answered while the
+  ledger is down. For a new request, the ledger must first confirm that the account is Anna's (Rule 1) and that the receiver's is a
+  customer's (Rule 2). If it cannot, the answer is "temporarily unavailable" (503 `TEMPORARILY_UNAVAILABLE`), nothing is stored, and the
+  key is not used up. Sending it again is safe, because no booking was asked for. PENDING is only for a transfer whose booking was asked
+  for. The same holds when `transfers-service` cannot sign in to ask the ledger (`sign-in.md` Rule 7). Rejected: storing the transfer before
+  its accounts are checked, which would keep transfers from accounts that are not the sender's (Q2). Added 2026-12-29: the same holds when
+  the ledger cannot name its fee accounts (Rule 4), because without one no booking can be asked for.
+- Decided (Q16, 2026-12-29): the ledger's answers are "too late" 1.5 seconds after Anna's request first asks it something. That is one limit
+  for everything her request asks the ledger, not one per question, and her request asks nothing twice. If the time runs out before a
+  booking was asked for, the answer is "temporarily unavailable" (Q13); while the booking is awaited, it is PENDING, and only the recovery
+  job asks again. The gateway waits 2 seconds for a service, so Anna gets this answer and not the gateway's own error. A slow ledger
+  gives more PENDING answers. Rejected: a limit per question, because three or four of them together take longer than the gateway waits.
 
 ## Rule 7: Must show a transfer only to its sender
 
@@ -169,3 +203,8 @@ The booking may have happened even when its answer does not arrive in time.
   with the posting history and the transfers list. It keeps the rule the same as for accounts.
 - Changed (2026-12-28, `reverse-transfer.md` Q1): a bank officer may look up any single transfer by its id, with the officer's permission.
   Its test belongs to that story. Among customers, the rule stays as it is.
+- Decided (Q18, 2026-12-29): when Anna looks up a REJECTED transfer (Q2), the look-up succeeds and shows it like any other, with the state
+  REJECTED and also why: "insufficient funds", "account closed" or "currency mismatch". She was told the reason when she sent it, but a
+  transfer that was PENDING first is rejected later, and after 24 hours her key is forgotten and a repeat no longer tells her (Rule 5).
+  Rejected: showing only the state, because she would not know what to change; and answering the look-up itself with the refusal, because
+  looking worked.
