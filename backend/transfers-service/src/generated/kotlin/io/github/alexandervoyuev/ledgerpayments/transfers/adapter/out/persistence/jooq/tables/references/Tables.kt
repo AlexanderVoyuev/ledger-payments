@@ -16,3 +16,13 @@ val TRANSFER: io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.p
  * The table <code>transfer_request</code>.
  */
 val TRANSFER_REQUEST: io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferRequest = io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferRequest.TRANSFER_REQUEST
+
+/**
+ * The table <code>transfer_reversal</code>.
+ */
+val TRANSFER_REVERSAL: io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferReversal = io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferReversal.TRANSFER_REVERSAL
+
+/**
+ * The table <code>transfer_reversal_request</code>.
+ */
+val TRANSFER_REVERSAL_REQUEST: io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferReversalRequest = io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferReversalRequest.TRANSFER_REVERSAL_REQUEST

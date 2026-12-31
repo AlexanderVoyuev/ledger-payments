@@ -36,6 +36,7 @@ transfer T1, which is COMPLETED: Anna −50.50, John +50.00, FEE +0.50. Anna the
 | a bank officer | reversed |
 | Anna, the sender | refused: "missing permission"; T1 stays COMPLETED |
 | a sign-in with the officer's permission and any permission of a customer | refused: "missing permission" (`sign-in.md` Q14); T1 stays COMPLETED |
+| a sign-in with the officer's permission and the permission to book in the ledger | refused: "missing permission" (`book-journal-entry.md` Q17); T1 stays COMPLETED |
 | someone not signed in, or with an invalid token | refused as not signed in; T1 stays COMPLETED |
 
 - Counter-example: The one where Anna, without the officer's permission, asks to reverse a transfer that does not exist. She is refused as
@@ -49,6 +50,11 @@ transfer T1, which is COMPLETED: Anna −50.50, John +50.00, FEE +0.50. Anna the
 - Decided (Q2, 2026-12-28): one officer is enough in the MVP, and the record of Rule 7 shows who it was. A known limit: an officer who is
   also a customer has two sign-ins (`sign-in.md` Rule 5), so the bank cannot tell that they reversed their own transfer. Rejected: approval
   by a second officer, always or above an amount, because it adds a request that waits for approval, with its own states.
+- Decided (Q9, 2026-12-30): an officer sees T1 and its reversals as they were at one moment, so never a reversal that is done beside a T1
+  that is still COMPLETED, not even while the reversal is being finished.
+- Added (2026-12-31): the row about the permission to book. No sign-in is both a service and an officer (`sign-in.md`), and
+  `ledger-service` refuses such a sign-in already. It does not see T1 as an officer either.
+- Decided (Q10, 2026-12-31): an officer sees the reversals of T1 in the order in which they were asked for, oldest first.
 
 ## Rule 2: Must reverse only a completed transfer
 
@@ -94,6 +100,8 @@ transfer T1, which is COMPLETED: Anna −50.50, John +50.00, FEE +0.50. Anna the
   request key, as a REJECTED transfer does (`send-transfer.md` Q8), so a retry after a lost answer sees the same outcome; trying again needs
   a new key. A request refused before the ledger is asked (Rules 1 and 2, or no reason) is not kept and does not use up its key. Rejected:
   storing nothing, because a retry of a refused request could then suddenly succeed, and nobody could see that a reversal was tried.
+- Added (2026-12-31): a reversal refused as "nothing to reverse" is kept with that reason, so the bank sees what the ledger said, although
+  the officer who asked was told "transfer not reversible".
 
 ## Rule 5: Must reverse a transfer at most once
 
@@ -110,8 +118,13 @@ An officer first sent key R1 to reverse T1, and T1 was REVERSED.
 
 - Example: The one where two officers ask to reverse T1 at the same moment. It is booked once: Anna +50.50, John −50.00, FEE −0.50. One of
   them gets T1 as REVERSED, the other is refused as "transfer not reversible".
+- Example (added 2026-12-31): The one where an officer's request to reverse T1 arrives 20 times at the same moment, always with key R1. T1
+  is booked back once, and all 20 get T1 as REVERSED, 19 of them marked as a repeat (Q11).
 - Counter-example: The one where Anna sent John 50.00 EUR twice, as T1 and T3. Reversing T1 leaves T3 COMPLETED, and T3 can be reversed
   on its own.
+- Decided (Q11, 2026-12-31): a retry that arrives while the first request is still being answered waits for it, so that both get the same
+  answer, as for transfers (`send-transfer.md` Q17): until 1.5 seconds after the first request arrived. If the outcome is still not known
+  then, the retry gets "not known yet", marked as a repeat. It is never told "transfer not reversible" because of its own first request.
 
 ## Rule 6: Must not treat a late answer from the ledger as a failure
 
@@ -128,6 +141,9 @@ An officer first sent key R1 to reverse T1, and T1 was REVERSED.
   (`reverse-journal-entry.md` Rule 7).
 - The recovery job works as for transfers (`send-transfer.md` Q10): growing pauses, an alert after one hour, and never a refusal without the
   ledger's answer.
+- Decided (Q12, 2026-12-31): the officer's request and the recovery job can ask about the same reversal at the same time. The first outcome
+  that is stored stays, and the officer gets that one, even if their own request had another answer: refused at first, and reversed once
+  John had money again. A reversal stored as refused although the ledger confirms it must never happen, so it is an error and nothing changes.
 - Decided (Q6, 2026-12-28): T1 stays COMPLETED while the outcome is not known. The reversal is a record of its own, with its own state:
   pending, done or refused. The states in CLAUDE.md stay as they are, and a transfer never goes backwards. Rejected: a new state REVERSING,
   which would have to go back to COMPLETED after a refusal, and going back to PENDING, which would then mean two things, so the recovery job
@@ -140,6 +156,7 @@ An officer first sent key R1 to reverse T1, and T1 was REVERSED.
 | "Sent twice by mistake, customer called" | reversed; officer, time and reason are kept |
 | 501 characters | refused; nothing booked, and the key is not used up |
 | none, or blank | refused, in the same way |
+| contains a NUL character | refused, in the same way |
 
 - Example: The one where Anna looks up T1 after the reversal. She sees it REVERSED, with the amount and the fee as they were sent, and when
   it was reversed (Q8).
@@ -151,3 +168,8 @@ An officer first sent key R1 to reverse T1, and T1 was REVERSED.
 - Decided (Q8, 2026-12-28): Anna sees only that T1 is REVERSED, and when. She does not see the reason, the officer, or a reversal that is
   pending or was refused. The reason is a note for the bank and may name John or a suspicion, and a refusal would tell her that John has no
   money. Rejected: showing her the reason, or everything except the officer.
+- Decided (Q13, 2026-12-31): "when it was reversed" is when the ledger booked the reversal, not when the officer asked or when this service
+  learned of it. Then the money was back, and it is the time in Anna's posting history. Rejected: the time when the answer arrived, which
+  is simpler, but too late whenever the answer was.
+- Added (2026-12-31): the row about a NUL character. No reader sees one, and the database cannot store it.
+- Added (2026-12-31): only a REVERSED transfer shows when it was reversed. For any other, the time is left out, not shown as empty.

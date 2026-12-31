@@ -4,9 +4,12 @@ import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.AccountId
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Currency
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.CustomerAccount
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.LedgerUnavailableException
+import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.ReversalRefusal
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Transfer
+import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.TransferId
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.TransferRejection
 import java.time.Duration
+import java.time.Instant
 
 /** `ledger-service`, the only place where money moves. Never call it with a database transaction open. */
 interface LedgerClient {
@@ -35,6 +38,9 @@ interface LedgerClient {
 
     /** Asks for the booking of [transfer]. Safe to repeat: the ledger books a transfer once. */
     fun book(transfer: Transfer): BookingResult
+
+    /** Asks for the money of a booked transfer to be given back. Safe to repeat: the ledger reverses it once. */
+    fun reverse(transfer: TransferId): ReversalResult
 }
 
 sealed interface BookingResult {
@@ -47,4 +53,19 @@ sealed interface BookingResult {
 
     /** No answer that decides the transfer. The money may have moved, so this is not a refusal (Rule 6). */
     data object Unknown : BookingResult
+}
+
+sealed interface ReversalResult {
+    /** @property at when the ledger booked it, however late its answer comes (reverse-transfer.md Q13) */
+    data class Reversed(
+        val at: Instant,
+    ) : ReversalResult
+
+    /** Nothing was given back. */
+    data class Refused(
+        val reason: ReversalRefusal,
+    ) : ReversalResult
+
+    /** No answer that decides the reversal. The money may be back already (reverse-transfer.md Rule 6). */
+    data object Unknown : ReversalResult
 }

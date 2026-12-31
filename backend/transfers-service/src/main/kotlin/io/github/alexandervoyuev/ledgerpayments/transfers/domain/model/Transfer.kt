@@ -18,6 +18,9 @@ data class Transfer(
     val createdAt: Instant,
     val feeAccount: AccountId? = null,
 ) {
+    /** Before that nobody knows whether money moved, and a reversal is final (reverse-transfer.md Rule 2). */
+    val isReversible get() = state == TransferState.Completed
+
     init {
         if (from == to) throw InvalidTransferException("The sender's and the receiver's account are the same")
         if (amount.minor <= 0) throw InvalidTransferException("The amount must be greater than zero")
@@ -58,10 +61,21 @@ data class Transfer(
     /** Not a failure: the money may have moved (send-transfer.md Rule 6). */
     fun awaitLedger() = moveTo(TransferState.Pending)
 
+    /** Only once the ledger has booked the reversal, which it did [at] this time (reverse-transfer.md Rule 3, Q13). */
+    fun reverse(at: Instant): Transfer {
+        check(isReversible) { "Transfer ${id.value} is $state, not completed" }
+        return copy(state = TransferState.Reversed(at))
+    }
+
     private fun moveTo(next: TransferState): Transfer =
         when (state) {
-            TransferState.Requested, TransferState.Pending -> copy(state = next)
-            TransferState.Completed, is TransferState.Rejected -> error("Transfer ${id.value} is already $state")
+            TransferState.Requested, TransferState.Pending -> {
+                copy(state = next)
+            }
+
+            TransferState.Completed, is TransferState.Rejected, is TransferState.Reversed -> {
+                error("Transfer ${id.value} is already $state")
+            }
         }
 
     companion object {

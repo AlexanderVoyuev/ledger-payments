@@ -2,10 +2,15 @@ package io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`in`.web
 
 import com.ninjasquad.springmockk.MockkBean
 import io.github.alexandervoyuev.ledgerpayments.transfers.TestTokens
+import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`in`.GetTransferAsOfficerUseCase
 import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`in`.GetTransferUseCase
+import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`in`.ReverseTransferCommand
+import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`in`.ReverseTransferResult
+import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`in`.ReverseTransferUseCase
 import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`in`.SendTransferCommand
 import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`in`.SendTransferResult
 import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`in`.SendTransferUseCase
+import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`in`.TransferWithReversals
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.AccountId
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Currency
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.CustomerId
@@ -13,9 +18,14 @@ import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Fee
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.IdempotencyKeyReusedException
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.LedgerUnavailableException
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Money
+import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.OfficerId
+import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Reversal
+import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.ReversalId
+import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.ReversalRefusal
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Transfer
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.TransferId
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.TransferRejection
+import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.verify
 import org.assertj.core.api.Assertions.assertThat
@@ -42,6 +52,12 @@ class TransferControllerTest(
 
     @MockkBean
     private lateinit var getTransfer: GetTransferUseCase
+
+    @MockkBean
+    private lateinit var getTransferAsOfficer: GetTransferAsOfficerUseCase
+
+    @MockkBean
+    private lateinit var reverseTransfer: ReverseTransferUseCase
 
     private val command =
         SendTransferCommand(
@@ -219,6 +235,24 @@ class TransferControllerTest(
         )
     }
 
+    /** Neither who reversed it nor why, which only the bank sees (reverse-transfer.md Rule 7, Q8). */
+    @Test
+    fun showsItsSenderWhenATransferWasReversed() {
+        val transfer = requested().complete().reverse(BOOKED_AT)
+        every { getTransfer.get(transfer.id, transfer.sender) } returns transfer
+
+        val response = lookUp(TestTokens.tokenFor(ANNA))
+
+        assertThat(response).hasStatus(200)
+        assertThat(response).bodyJson().isStrictlyEqualTo(
+            """
+            {"id": "$ID", "state": "REVERSED", "reversedAt": "2026-12-30T09:00:01Z", "fromAccountId": "$ANNAS",
+             "toAccountId": "$JOHNS", "amountMinor": 5000, "feeMinor": 50, "currency": "EUR",
+             "createdAt": "2026-12-28T09:00:00Z"}
+            """,
+        )
+    }
+
     @Test
     fun refusesAnIdThatIsNotAUuid() {
         val response = lookUp(TestTokens.tokenFor(ANNA), id = "abc")
@@ -228,6 +262,261 @@ class TransferControllerTest(
         assertThat(response).bodyJson().extractingPath("$.detail").isEqualTo("Parameter id is not valid")
         verify(exactly = 0) { getTransfer.get(any(), any()) }
     }
+
+    /** 202 while nobody knows whether the money is back: it is still completed (reverse-transfer.md Rule 6). */
+    @ParameterizedTest(name = "{0}: {1}")
+    @CsvSource("REVERSED, 201", "COMPLETED, 202")
+    fun reversesATransferForABankOfficer(
+        state: String,
+        status: Int,
+    ) {
+        val completed = requested().complete()
+        val command = ReverseTransferCommand(completed.id, OfficerId(UUID.fromString(OFFICER)), "Sent twice", "R1")
+        every { reverseTransfer.reverse(command) } returns
+            ReverseTransferResult.Asked(if (state == "REVERSED") completed.reverse(BOOKED_AT) else completed)
+
+        val response = reverse(TestTokens.officerTokenFor(OFFICER))
+
+        assertThat(response).hasStatus(status).hasHeader(HttpHeaders.LOCATION, "/api/v1/transfers/$ID")
+        val reversedAt = if (state == "REVERSED") """"reversedAt": "2026-12-30T09:00:01Z",""" else ""
+        assertThat(response).bodyJson().isStrictlyEqualTo(
+            """
+            {"id": "$ID", "state": "$state", $reversedAt "fromAccountId": "$ANNAS", "toAccountId": "$JOHNS",
+             "amountMinor": 5000, "feeMinor": 50, "currency": "EUR", "createdAt": "2026-12-28T09:00:00Z"}
+            """,
+        )
+    }
+
+    /** Its state may change, so the officer can ask again once it is completed (reverse-transfer.md Rule 2). */
+    @Test
+    fun refusesToReverseATransferThatIsNotCompleted() {
+        every { reverseTransfer.reverse(any()) } returns ReverseTransferResult.NotReversible
+
+        val response = reverse(TestTokens.officerTokenFor(OFFICER))
+
+        assertThat(response).hasStatus(409).hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
+        assertThat(response).bodyJson().isStrictlyEqualTo(
+            """
+            {"title": "Conflict", "status": 409, "code": "TRANSFER_NOT_REVERSIBLE",
+             "detail": "Only a completed transfer can be reversed, and only once",
+             "instance": "/api/v1/transfers/$ID/reversal"}
+            """,
+        )
+    }
+
+    /**
+     * The officer is told at once, and sees it again when they look the transfer up (reverse-transfer.md Rule 4, Q5).
+     * Only when the ledger knows no booking do the two differ: the officer can do nothing about that.
+     */
+    @ParameterizedTest(name = "{0}: {1} {2}")
+    @CsvSource(
+        "INSUFFICIENT_FUNDS, 422, INSUFFICIENT_FUNDS,      The receiver does not hold the amount any more",
+        "ACCOUNT_CLOSED,     422, ACCOUNT_CLOSED,          One of the two accounts is closed",
+        "ENTRY_NOT_FOUND,    409, TRANSFER_NOT_REVERSIBLE, 'Only a completed transfer can be reversed, and only once'",
+    )
+    fun tellsAnOfficerWhyTheLedgerRefused(
+        refusalReason: String,
+        status: Int,
+        code: String,
+        detail: String,
+    ) {
+        val refusal =
+            when (refusalReason) {
+                "INSUFFICIENT_FUNDS" -> ReversalRefusal.InsufficientFunds
+                "ACCOUNT_CLOSED" -> ReversalRefusal.AccountClosed
+                else -> ReversalRefusal.NothingToReverse
+            }
+        val transfer = requested().complete()
+        val refused = reversalAt("2026-12-30T09:00:00Z", "Sent twice").refuse(refusal)
+        every { reverseTransfer.reverse(any()) } returns ReverseTransferResult.Refused(refusal)
+        every { getTransferAsOfficer.get(transfer.id) } returns TransferWithReversals(transfer, listOf(refused))
+
+        val response = reverse(TestTokens.officerTokenFor(OFFICER))
+
+        assertThat(response).hasStatus(status).hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
+        assertThat(response).bodyJson().extractingPath("$.code").isEqualTo(code)
+        assertThat(response).bodyJson().extractingPath("$.detail").isEqualTo(detail)
+        assertThat(lookUp(TestTokens.officerTokenFor(OFFICER))).bodyJson().extractingPath("$.reversals[0]").isEqualTo(
+            mapOf(
+                "state" to "REFUSED",
+                "refusalReason" to refusalReason,
+                "officerId" to OFFICER,
+                "requestedAt" to "2026-12-30T09:00:00Z",
+                "reason" to "Sent twice",
+            ),
+        )
+    }
+
+    /** Such a sign-in is misconfigured, so it may not act as an officer (reverse-transfer.md Rule 1). */
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = ["transfers:read", "transfers:write", "accounts:read", "accounts:write"])
+    fun refusesToReverseForAnOfficerWhoIsAlsoACustomer(customerPermission: String) {
+        val response = reverse(TestTokens.officerTokenWith(customerPermission, OFFICER))
+
+        assertThat(response).hasStatus(403).hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
+        assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("MISSING_PERMISSION")
+        verify(exactly = 0) { reverseTransfer.reverse(any()) }
+    }
+
+    /** No sign-in is both, so this one is misconfigured and no officer's (reverse-transfer.md Rule 1). */
+    @Test
+    fun refusesAnOfficerWhoIsAlsoAService() {
+        val both = TestTokens.officerTokenWith("ledger:book", OFFICER)
+
+        listOf(reverse(both), lookUp(both)).forEach {
+            assertThat(it).hasStatus(403).hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
+            assertThat(it).bodyJson().extractingPath("$.code").isEqualTo("MISSING_PERMISSION")
+        }
+        verify(exactly = 0) { reverseTransfer.reverse(any()) }
+        verify(exactly = 0) { getTransferAsOfficer.get(any()) }
+    }
+
+    /** A refused reversal uses up its key too, so its repeat is marked as well (reverse-transfer.md Rule 5, Q5). */
+    @ParameterizedTest(name = "{0}, repeated {1}: {2}")
+    @CsvSource(
+        "reversed,           true,  201",
+        "not known yet,      true,  202",
+        "insufficient funds, true,  422",
+        "nothing to reverse, true,  409",
+        "reversed,           false, 201",
+        "insufficient funds, false, 422",
+    )
+    fun marksTheRepeatOfAReversal(
+        outcome: String,
+        repeated: Boolean,
+        status: Int,
+    ) {
+        val completed = requested().complete()
+        every { reverseTransfer.reverse(any()) } returns
+            when (outcome) {
+                "reversed" -> ReverseTransferResult.Asked(completed.reverse(BOOKED_AT), repeated)
+                "not known yet" -> ReverseTransferResult.Asked(completed, repeated)
+                "insufficient funds" -> ReverseTransferResult.Refused(ReversalRefusal.InsufficientFunds, repeated)
+                "nothing to reverse" -> ReverseTransferResult.Refused(ReversalRefusal.NothingToReverse, repeated)
+                else -> error(outcome)
+            }
+
+        val response = reverse(TestTokens.officerTokenFor(OFFICER))
+
+        assertThat(response).hasStatus(status)
+        response.response.getHeader("Idempotent-Replayed") shouldBe if (repeated) "true" else null
+    }
+
+    /** The key works as for transfers (reverse-transfer.md Rule 5). */
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = ["no key", "empty", "spaces", "256 characters"])
+    fun refusesAReversalWithoutAGoodKey(mistake: String) {
+        val key =
+            when (mistake) {
+                "no key" -> null
+                "empty" -> ""
+                "spaces" -> "   "
+                else -> "k".repeat(256)
+            }
+
+        val response = reverse(TestTokens.officerTokenFor(OFFICER), key = key)
+
+        assertThat(response).hasStatus(400).hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
+        assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("VALIDATION_FAILED")
+        assertThat(response)
+            .bodyJson()
+            .extractingPath("$.detail")
+            .isEqualTo("The Idempotency-Key header is required: 1 to 255 characters, not only spaces")
+        verify(exactly = 0) { reverseTransfer.reverse(any()) }
+    }
+
+    /** The officer is told about the request they sent, which is not a transfer. */
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(
+        "no body,    The request body is missing or not valid",
+        "no reason,  The request body is missing or not valid",
+        "a wrong id, Parameter id is not valid",
+    )
+    fun refusesAReversalItCannotRead(
+        mistake: String,
+        detail: String,
+    ) {
+        val response =
+            reverse(
+                TestTokens.officerTokenFor(OFFICER),
+                id = if (mistake == "a wrong id") "abc" else ID,
+                body =
+                    when (mistake) {
+                        "no body" -> ""
+                        "no reason" -> "{}"
+                        else -> SENT_TWICE
+                    },
+            )
+
+        assertThat(response).hasStatus(400).hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
+        assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("VALIDATION_FAILED")
+        assertThat(response).bodyJson().extractingPath("$.detail").isEqualTo(detail)
+        verify(exactly = 0) { reverseTransfer.reverse(any()) }
+    }
+
+    /** As its sender sees it, and with every reversal that was asked for (reverse-transfer.md Rule 1, Q1). */
+    @Test
+    fun showsABankOfficerATransferWithItsReversals() {
+        val transfer = requested().complete()
+        val done = reversalAt("2026-12-30T09:00:00Z", "Sent twice").complete()
+        val pending = reversalAt("2026-12-30T10:00:00Z", "Asked again")
+        every { getTransferAsOfficer.get(transfer.id) } returns TransferWithReversals(transfer, listOf(done, pending))
+
+        val response = lookUp(TestTokens.officerTokenFor(OFFICER))
+
+        assertThat(response).hasStatus(200)
+        assertThat(response).bodyJson().isStrictlyEqualTo(
+            """
+            {"id": "$ID", "state": "COMPLETED", "fromAccountId": "$ANNAS", "toAccountId": "$JOHNS",
+             "amountMinor": 5000, "feeMinor": 50, "currency": "EUR", "createdAt": "2026-12-28T09:00:00Z",
+             "reversals": [
+               {"state": "DONE", "officerId": "$OFFICER", "requestedAt": "2026-12-30T09:00:00Z",
+                "reason": "Sent twice"},
+               {"state": "PENDING", "officerId": "$OFFICER", "requestedAt": "2026-12-30T10:00:00Z",
+                "reason": "Asked again"}
+             ]}
+            """,
+        )
+    }
+
+    /** What it may do as a customer stays, and as a customer it did not send the transfer (sign-in.md Q14). */
+    @Test
+    fun treatsAnOfficerWhoMayReadTransfersOnlyAsACustomer() {
+        val transfer = requested().complete()
+        every { getTransfer.get(transfer.id, CustomerId(UUID.fromString(OFFICER))) } returns null
+        every { getTransferAsOfficer.get(transfer.id) } returns TransferWithReversals(transfer, emptyList())
+
+        val response = lookUp(TestTokens.officerTokenWith("transfers:read", OFFICER))
+
+        assertThat(response).hasStatus(404).hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
+        assertThat(response).bodyJson().extractingPath("$.code").isEqualTo("TRANSFER_NOT_FOUND")
+        verify(exactly = 0) { getTransferAsOfficer.get(any()) }
+    }
+
+    private fun reversalAt(
+        time: String,
+        reason: String,
+    ) = Reversal.request(
+        ReversalId(UUID.randomUUID()),
+        TransferId(UUID.fromString(ID)),
+        OfficerId(UUID.fromString(OFFICER)),
+        reason,
+        Instant.parse(time),
+    )
+
+    private fun reverse(
+        token: String,
+        id: String = ID,
+        body: String = SENT_TWICE,
+        key: String? = "R1",
+    ) = mvc
+        .post()
+        .uri("/api/v1/transfers/$id/reversal")
+        .header(HttpHeaders.AUTHORIZATION, "Bearer $token")
+        .apply { key?.let { header("Idempotency-Key", it) } }
+        .contentType(MediaType.APPLICATION_JSON)
+        .content(body)
+        .exchange()
 
     private fun lookUp(
         token: String,
@@ -263,7 +552,10 @@ class TransferControllerTest(
         .exchange()
 
     private companion object {
+        val BOOKED_AT: Instant = Instant.parse("2026-12-30T09:00:01Z")
         const val ANNA = "6d2a9f31-4c8e-4b07-9e15-3a7c0d8b2f64"
+        const val OFFICER = "c4e7a1d8-5b2f-4e93-a6c0-9d8f7e6b5a41"
+        const val SENT_TWICE = """{"reason": "Sent twice"}"""
         const val ANNAS = "0b6f3c2a-8e41-4d5b-9a7f-1c2d3e4f5a6b"
         const val JOHNS = "7c1d9e8f-2a3b-4c5d-8e6f-7a8b9c0d1e2f"
         const val ID = "f3a9b1c2-4d5e-4f60-8a71-b2c3d4e5f607"

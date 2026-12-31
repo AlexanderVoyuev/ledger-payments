@@ -11,9 +11,14 @@ import org.springframework.context.annotation.Configuration
 import org.springframework.http.HttpMethod
 import org.springframework.http.client.SimpleClientHttpRequestFactory
 import org.springframework.security.authentication.AbstractAuthenticationToken
+import org.springframework.security.authorization.AuthorityAuthorizationManager.hasAuthority
+import org.springframework.security.authorization.AuthorizationDecision
+import org.springframework.security.authorization.AuthorizationManager
+import org.springframework.security.authorization.AuthorizationManagers.anyOf
 import org.springframework.security.config.ObjectPostProcessor
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.http.SessionCreationPolicy
+import org.springframework.security.core.Authentication
 import org.springframework.security.oauth2.core.OAuth2TokenValidator
 import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator
@@ -23,16 +28,18 @@ import org.springframework.security.oauth2.server.resource.web.authentication.Be
 import org.springframework.security.web.AuthenticationEntryPoint
 import org.springframework.security.web.SecurityFilterChain
 import org.springframework.security.web.access.AccessDeniedHandler
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext
 import org.springframework.security.web.authentication.AuthenticationEntryPointFailureHandler
 import org.springframework.web.servlet.HandlerExceptionResolver
 import java.time.Duration
 import java.util.UUID
 
 /**
- * Every request needs a customer token that names the customer by a UUID in its `sub` claim. Sending a transfer also
- * needs the `transfers:write` scope, and looking one up `transfers:read` (sign-in.md Rule 5). A refusal, whether the
- * token is missing or invalid or lacks the scope, goes through [ApiExceptionHandler], so it has the same problem body
- * as every other error.
+ * Every request needs a token that names the customer or the bank officer by a UUID in its `sub` claim. Sending a
+ * transfer also needs the `transfers:write` scope, and looking up one's own `transfers:read` (sign-in.md Rule 5).
+ * Reversing a transfer, or looking up any customer's, needs `ledger:admin` and no scope of a customer or a service
+ * (reverse-transfer.md Rule 1). A refusal, whether the token is missing or invalid or lacks the scope, goes through
+ * [ApiExceptionHandler], so it has the same problem body as every other error.
  */
 @Configuration(proxyBeanMethods = false)
 internal class SecurityConfiguration {
@@ -87,16 +94,18 @@ internal class SecurityConfiguration {
                 requests
                     .requestMatchers(HttpMethod.POST, "/api/v1/transfers")
                     .hasAuthority("SCOPE_transfers:write")
+                    .requestMatchers(HttpMethod.POST, "/api/v1/transfers/*/reversal")
+                    .access(ONLY_A_BANK_OFFICER)
                     // Every method: Spring MVC answers HEAD with the GET handler.
                     .requestMatchers("/api/v1/transfers/*")
-                    .hasAuthority("SCOPE_transfers:read")
+                    .access(anyOf(hasAuthority("SCOPE_transfers:read"), ONLY_A_BANK_OFFICER))
                     .anyRequest()
                     .authenticated()
             }
             // The resource server answers an invalid token or a missing scope itself, so it needs both handlers too.
             .oauth2ResourceServer { resourceServer ->
                 resourceServer
-                    .jwt { it.jwtAuthenticationConverter(::requireCustomerId) }
+                    .jwt { it.jwtAuthenticationConverter(::requireId) }
                     .authenticationEntryPoint(refuse)
                     .accessDeniedHandler(deny)
                     .withObjectPostProcessor(refuseAlsoWhenNoTokenCanBeChecked(refuse))
@@ -120,10 +129,10 @@ internal class SecurityConfiguration {
             }
         }
 
-    private fun requireCustomerId(token: Jwt): AbstractAuthenticationToken {
+    private fun requireId(token: Jwt): AbstractAuthenticationToken {
         // An empty or blank customer id is not a UUID either.
         if (token.subject?.let(::isUuid) != true) {
-            throw InvalidBearerTokenException("The token carries no customer id that is a UUID")
+            throw InvalidBearerTokenException("The token carries no customer or officer id that is a UUID")
         }
         return checkNotNull(AUTHENTICATION.convert(token))
     }
@@ -132,5 +141,25 @@ internal class SecurityConfiguration {
 
     private companion object {
         val AUTHENTICATION = JwtAuthenticationConverter()
+
+        val ONLY_A_BANK_OFFICER =
+            AuthorizationManager<RequestAuthorizationContext> { signIn, _ ->
+                AuthorizationDecision(isOnlyABankOfficer(signIn.get()))
+            }
     }
+}
+
+private val CUSTOMER_PERMISSIONS =
+    setOf("SCOPE_accounts:read", "SCOPE_accounts:write", "SCOPE_transfers:read", "SCOPE_transfers:write")
+
+private const val SERVICE_PERMISSION = "SCOPE_ledger:book"
+
+/**
+ * An officer's sign-in that may also act as a customer (sign-in.md Q14) or as a service (book-journal-entry.md Q17) is
+ * misconfigured, and is no officer's.
+ */
+internal fun isOnlyABankOfficer(signIn: Authentication): Boolean {
+    val permissions = signIn.authorities.map { it.authority }
+    return "SCOPE_ledger:admin" in permissions &&
+        permissions.none { it in CUSTOMER_PERMISSIONS || it == SERVICE_PERMISSION }
 }

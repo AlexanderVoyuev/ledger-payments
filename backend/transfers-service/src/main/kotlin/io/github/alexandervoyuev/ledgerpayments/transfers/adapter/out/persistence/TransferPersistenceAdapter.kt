@@ -35,12 +35,24 @@ internal class TransferPersistenceAdapter(
                 .update(TRANSFER)
                 .set(TRANSFER.STATE, nameOf(transfer.state))
                 .set(TRANSFER.REJECTION_REASON, reasonOf(transfer.state))
+                .set(TRANSFER.REVERSED_AT, (transfer.state as? TransferState.Reversed)?.at)
                 .where(TRANSFER.ID.eq(transfer.id.value))
-                .and(TRANSFER.STATE.`in`(nameOf(TransferState.Requested), nameOf(TransferState.Pending)))
+                .and(TRANSFER.STATE.`in`(statesBefore(transfer.state).map(::nameOf)))
                 .execute()
-        check(updated == 1) { "Transfer ${transfer.id.value} is not stored, or already decided" }
+        check(updated == 1) { "Transfer ${transfer.id.value} is not stored, or cannot become ${transfer.state}" }
     }
 
     override fun findById(id: TransferId): Transfer? =
         jooq.fetchOne(TRANSFER, TRANSFER.ID.eq(id.value))?.let(::transferOf)
+
+    private fun statesBefore(next: TransferState): List<TransferState> =
+        when (next) {
+            is TransferState.Reversed -> {
+                listOf(TransferState.Completed)
+            }
+
+            TransferState.Requested, TransferState.Pending, TransferState.Completed, is TransferState.Rejected -> {
+                listOf(TransferState.Requested, TransferState.Pending)
+            }
+        }
 }

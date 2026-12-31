@@ -18,3 +18,14 @@ value class CustomerId(
 value class TransferId(
     val value: UUID,
 )
+
+@JvmInline
+value class ReversalId(
+    val value: UUID,
+)
+
+/** The permanent id of a bank officer, the `sub` of their token. */
+@JvmInline
+value class OfficerId(
+    val value: UUID,
+)

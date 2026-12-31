@@ -77,6 +77,21 @@ internal class TransferPersistenceAdapterTest(
         stored().rejectionReason shouldBe "INSUFFICIENT_FUNDS"
     }
 
+    /** Then it is shown to the sender (reverse-transfer.md Q13). */
+    @Test
+    fun storesWhenItWasReversed() {
+        val bookedAt = Instant.parse("2026-12-30T09:00:01.123456Z")
+        val reversed = requested.complete().reverse(bookedAt)
+        transfers.add(requested)
+        transfers.update(requested.complete())
+
+        transfers.update(reversed)
+
+        stored().state shouldBe "REVERSED"
+        stored().reversedAt shouldBe bookedAt
+        transfers.findById(requested.id) shouldBe reversed
+    }
+
     /** A late answer must not overwrite an outcome that is already stored (ADR 7). */
     @Test
     fun neverChangesADecidedTransfer() {
@@ -118,6 +133,8 @@ internal class TransferPersistenceAdapterTest(
         "state = 'LOST', transfer_state_known",
         "state = 'REJECTED', transfer_reason_only_when_rejected",
         "rejection_reason = 'ACCOUNT_CLOSED', transfer_reason_only_when_rejected",
+        "state = 'REVERSED', transfer_reversed_at_only_when_reversed",
+        "reversed_at = now(), transfer_reversed_at_only_when_reversed",
         quoteCharacter = '"',
     )
     fun theDatabaseRefusesAnImpossibleTransfer(

@@ -2,9 +2,12 @@ package io.github.alexandervoyuev.ledgerpayments.transfers.domain.model
 
 import java.time.Duration
 
-/** When the ledger is asked again about a transfer it has not answered for (send-transfer.md Q10, ADR 7). */
+/**
+ * When the ledger is asked again about a transfer it has not answered for (send-transfer.md Q10, ADR 7), or about a
+ * pending reversal, in the same way (reverse-transfer.md Rule 6).
+ */
 object RecoverySchedule {
-    /** After its creation. Longer than a customer's request may wait for the ledger (Q16). */
+    /** After its creation. Longer than the request of a customer or an officer may wait for the ledger (Q16). */
     val PENDING_DUE_AFTER: Duration = Duration.ofSeconds(5)
 
     /** After its creation. Only a crash leaves a transfer REQUESTED this long. */

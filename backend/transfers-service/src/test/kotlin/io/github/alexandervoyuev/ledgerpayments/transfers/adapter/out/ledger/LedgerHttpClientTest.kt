@@ -1,8 +1,13 @@
 package io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.ledger
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.github.tomakehurst.wiremock.WireMockServer
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder
 import com.github.tomakehurst.wiremock.client.WireMock.aResponse
+import com.github.tomakehurst.wiremock.client.WireMock.absent
 import com.github.tomakehurst.wiremock.client.WireMock.equalTo
 import com.github.tomakehurst.wiremock.client.WireMock.equalToJson
 import com.github.tomakehurst.wiremock.client.WireMock.get
@@ -14,6 +19,7 @@ import com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration.options
 import com.github.tomakehurst.wiremock.http.Fault
 import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`out`.BookingResult
+import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`out`.ReversalResult
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.AccountId
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Currency
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.CustomerAccount
@@ -21,6 +27,7 @@ import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.CustomerI
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Fee
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.LedgerUnavailableException
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Money
+import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.ReversalRefusal
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Transfer
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.TransferId
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.TransferRejection
@@ -31,6 +38,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
+import org.slf4j.LoggerFactory
 import org.springframework.security.authentication.TestingAuthenticationToken
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.oauth2.client.InMemoryOAuth2AuthorizedClientService
@@ -44,7 +52,7 @@ import java.util.UUID
 
 class LedgerHttpClientTest {
     /** Stands in for the ledger, and for Keycloak, where the service signs in as itself. */
-    private val server = WireMockServer(options().dynamicPort()).apply { start() }
+    private val server = WireMockServer(options().bindAddress("127.0.0.1").dynamicPort()).apply { start() }
 
     private val ledger = ledgerClient()
 
@@ -278,6 +286,90 @@ class LedgerHttpClientTest {
         ledger.book(TRANSFER) shouldBe BookingResult.Unknown
     }
 
+    /**
+     * The ledger builds the mirror itself, so it only gets the transfer's id. Without its answer the money may be back
+     * with Anna already, so that is not a refusal (reverse-transfer.md Rule 6). The same goes for an answer that does
+     * not say when it was booked: the ledger always says it, and Anna is shown that time (Q13).
+     */
+    @ParameterizedTest(name = "{0}: {1}")
+    @CsvSource(
+        "booked with time,    reversed, 1",
+        "booked without time, unknown,  1",
+        "no body,             unknown,  1",
+        "too late,            unknown,  1",
+        "closed connection,   unknown,  1",
+        "500,                 unknown,  1",
+        "401,                 unknown,  1",
+        "plain 404,           unknown,  1",
+        "no sign-in,          unknown,  0",
+    )
+    fun asksTheLedgerToReverseATransferByItsId(
+        answer: String,
+        outcome: String,
+        timesAsked: Int,
+    ) {
+        if (answer == "no sign-in") {
+            signInAnswers(aResponse().withStatus(503))
+        } else {
+            signsIn()
+            reversalAnswers(answerOf(answer))
+        }
+
+        val bookedAt = Instant.parse("2026-12-30T09:00:00.123456Z")
+        ledger.reverse(TRANSFER.id) shouldBe
+            if (outcome == "reversed") ReversalResult.Reversed(bookedAt) else ReversalResult.Unknown
+
+        server.verify(
+            timesAsked,
+            postRequestedFor(urlEqualTo("/internal/reversals"))
+                .withHeader("Idempotency-Key", equalTo("f3a9b1c2-4d5e-4f60-8a71-b2c3d4e5f607"))
+                .withRequestBody(absent()),
+        )
+    }
+
+    /** These answers decide the reversal: nothing was given back (reverse-transfer.md Rule 4). */
+    @ParameterizedTest
+    @ValueSource(strings = ["INSUFFICIENT_FUNDS", "ACCOUNT_CLOSED", "ENTRY_NOT_FOUND"])
+    fun saysWhyTheLedgerRefusedToReverse(code: String) {
+        signsIn()
+        reversalAnswers(problem(422, code))
+
+        val reason =
+            when (code) {
+                "INSUFFICIENT_FUNDS" -> ReversalRefusal.InsufficientFunds
+                "ACCOUNT_CLOSED" -> ReversalRefusal.AccountClosed
+                else -> ReversalRefusal.NothingToReverse
+            }
+        ledger.reverse(TRANSFER.id) shouldBe ReversalResult.Refused(reason)
+    }
+
+    /**
+     * Only a completed transfer is reversed, so the ledger must know its booking. If it does not, the two services
+     * disagree, and the bank's operator must look into it. The other refusals are nothing unusual (reverse-transfer.md
+     * Rule 4).
+     */
+    @ParameterizedTest(name = "{0}: {1}")
+    @CsvSource("ENTRY_NOT_FOUND, 1", "INSUFFICIENT_FUNDS, 0", "ACCOUNT_CLOSED, 0")
+    fun alertsTheOperatorOnlyWhenTheLedgerKnowsNoBooking(
+        code: String,
+        alerts: Int,
+    ) {
+        signsIn()
+        reversalAnswers(problem(422, code))
+        val log = LoggerFactory.getLogger(LedgerHttpClient::class.java) as Logger
+        val lines = ListAppender<ILoggingEvent>().apply { start() }
+        log.addAppender(lines)
+
+        try {
+            ledger.reverse(TRANSFER.id)
+        } finally {
+            log.detachAppender(lines)
+        }
+
+        val alert = "The ledger knows no booking of the completed transfer f3a9b1c2-4d5e-4f60-8a71-b2c3d4e5f607"
+        lines.list.filter { it.level == Level.ERROR }.map { it.formattedMessage } shouldBe List(alerts) { alert }
+    }
+
     /** Each answer alone comes in time, but Anna waits for both of them (send-transfer.md Q16). */
     @Test
     fun givesAllQuestionsOfARequestOneLimitTogether() {
@@ -394,8 +486,17 @@ class LedgerHttpClientTest {
         )
     }
 
+    private fun reversalAnswers(answer: ResponseDefinitionBuilder) {
+        server.stubFor(
+            post("/internal/reversals").withHeader("Authorization", equalTo("Bearer $TOKEN")).willReturn(answer),
+        )
+    }
+
     private fun answerOf(name: String): ResponseDefinitionBuilder =
         when (name) {
+            "booked", "booked without time" -> okJson("{}").withStatus(201)
+            "booked with time" -> okJson(BOOKED_ENTRY).withStatus(201)
+            "no body" -> aResponse().withStatus(201)
             "plain 404" -> aResponse().withStatus(404)
             "500" -> aResponse().withStatus(500)
             "401" -> problem(401, "UNAUTHENTICATED")
@@ -417,6 +518,10 @@ class LedgerHttpClientTest {
         .withBody("""{"title": "Refused", "status": $status, "detail": "Refused", "code": "$code"}""")
 
     private companion object {
+        /** As in `docs/api/ledger-service.yaml`. */
+        const val BOOKED_ENTRY = """
+            {"id": "5b0f7a52-3c1d-4e8f-9a6b-7c8d9e0f1a2b", "bookedAt": "2026-12-30T09:00:00.123456Z", "postings": []}
+        """
         const val SIGN_IN = "/realms/ledger-payments/protocol/openid-connect/token"
         const val TOKEN = "transfers-service-token"
         const val TOO_LATE = 900

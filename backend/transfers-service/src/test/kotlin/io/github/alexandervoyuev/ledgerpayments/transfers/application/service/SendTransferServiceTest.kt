@@ -158,6 +158,8 @@ class SendTransferServiceTest {
 
                 override fun book(transfer: Transfer) = asked("book") { ledger.book(transfer) }
 
+                override fun reverse(transfer: TransferId) = error("No transfer is reversed here")
+
                 private fun <T> asked(
                     question: String,
                     ask: () -> T,
@@ -341,6 +343,8 @@ class SendTransferServiceTest {
             booked += transfer
             return answer
         }
+
+        override fun reverse(transfer: TransferId) = error("No transfer is reversed here")
     }
 
     private object LedgerNobodyMayAsk : LedgerClient {
@@ -354,6 +358,8 @@ class SendTransferServiceTest {
         override fun findFeeAccounts(currency: Currency) = error("The ledger was asked for its fee accounts")
 
         override fun book(transfer: Transfer) = error("The ledger was asked to book")
+
+        override fun reverse(transfer: TransferId) = error("The ledger was asked to reverse")
     }
 
     private inner class RememberedRequests : TransferRequestRepository {

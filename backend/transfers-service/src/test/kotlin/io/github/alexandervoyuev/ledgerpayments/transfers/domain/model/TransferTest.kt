@@ -48,6 +48,17 @@ class TransferTest {
         shouldThrowExactly<IllegalStateException> { rejected.complete() }
     }
 
+    /** Before that no money has moved for certain, so there is nothing to give back (reverse-transfer.md Rule 2). */
+    @Test
+    fun isReversedOnlyAfterItWasCompleted() {
+        val bookedAt = Instant.parse("2026-12-30T09:00:01Z")
+
+        requested.complete().reverse(bookedAt) shouldBe requested.copy(state = TransferState.Reversed(bookedAt))
+
+        shouldThrowExactly<IllegalStateException> { requested.reverse(bookedAt) }
+        shouldThrowExactly<IllegalStateException> { requested.awaitLedger().reverse(bookedAt) }
+    }
+
     /** The last amount is the largest a request can hold: adding the fee to it must not wrap around below zero. */
     @ParameterizedTest
     @ValueSource(longs = [0, -1, Long.MIN_VALUE, 99_999_951, Long.MAX_VALUE])

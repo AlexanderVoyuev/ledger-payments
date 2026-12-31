@@ -15,13 +15,13 @@ Java 25, Spring Boot 4, PostgreSQL with one database per service, and hexagonal 
 
 ## Status
 
-Work in progress. The core of the ledger is built and tested; sending a transfer works and is safe to retry, but there is no recovery
-after a timeout yet.
+Work in progress. The core of the ledger is built and tested; sending a transfer works, is safe to retry and recovers after a timeout.
+Reversing one works in the same way.
 
 | Part | State |
 |---|---|
 | `ledger-service` | Accounts, bookings, posting history and reversals work. Every booking is published to Kafka through an outbox. |
-| `transfers-service` | In progress. A customer can send money from their own account, with a flat fee, and a request repeated within 24 hours never sends money twice. A transfer that `ledger-service` did not answer for in time is finished by a recovery job. The customer can look their transfer up. |
+| `transfers-service` | In progress. A customer can send money from their own account, with a flat fee, and a request repeated within 24 hours never sends money twice. A transfer that `ledger-service` did not answer for in time is finished by a recovery job. The customer can look their transfer up. A bank officer can reverse a completed transfer, and look up any transfer with its reversals. It publishes no events yet. |
 | `api-gateway` | Routes `/api/v1/accounts/**` and `/api/v1/transfers/**`. Refuses a request without a valid sign-in. No rate limits yet. |
 | `frontend` | Skeleton: an empty page with a header. |
 | Sign-in | Customers can register and sign in with Keycloak, and `ledger-service` accepts their tokens. The UI has no sign-in yet (see [Run](#run)). |
@@ -38,10 +38,10 @@ Each feature starts as a spec with rules and examples, and its acceptance tests 
 | [Publish journal entries](docs/specs/publish-journal-entries.md) | `ledger-service` | implemented |
 | [Keep the ledger correct under load](docs/specs/ledger-under-load.md) | `ledger-service` | implemented, as tests |
 | [Send a transfer](docs/specs/send-transfer.md) | `transfers-service` | implemented |
-| [Reverse a transfer](docs/specs/reverse-transfer.md) | `transfers-service` | agreed, not implemented |
-| [Sign in](docs/specs/sign-in.md) | `api-gateway` | implemented, except two examples that wait for `transfers-service` |
+| [Reverse a transfer](docs/specs/reverse-transfer.md) | `transfers-service` | implemented |
+| [Sign in](docs/specs/sign-in.md) | `api-gateway` | implemented |
 
-Next: the events and the reversal of transfers, then the UI.
+Next: the events of transfers, then the UI.
 
 ## What the ledger guarantees
 

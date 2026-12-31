@@ -5,8 +5,8 @@ info:
   description: |
     Describes only what the code implements.
 
-    Not built yet (send-transfer.md):
-    - `traceId` in error bodies
+    Not built yet:
+    - `traceId` in error bodies (send-transfer.md)
 security:
   - customerToken: []
 paths:
@@ -57,7 +57,9 @@ paths:
                   enum: [EUR, USD]
       responses:
         "201":
-          description: The transfer is COMPLETED, and the money has moved
+          description: >-
+            The transfer is COMPLETED, and the money has moved. Or it is a repeat, and the transfer was REVERSED since: the money
+            is back, and nothing new was sent (reverse-transfer.md Rule 3)
           headers:
             Location:
               $ref: "#/components/headers/Location"
@@ -127,7 +129,12 @@ paths:
   /api/v1/transfers/{id}:
     get:
       summary: Look up a transfer
-      description: The transfer as it is now. Only its sender sees it, not the receiver (Rule 7)
+      description: >-
+        The transfer as it is now. Of all customers, only its sender sees it, not the receiver (Rule 7). A bank officer sees
+        any transfer, and its reversals too (reverse-transfer.md Rule 1)
+      security:
+        - customerToken: []
+        - officerToken: []
       parameters:
         - name: id
           in: path
@@ -155,13 +162,145 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "403":
-          description: The token lacks the `transfers:read` scope (`MISSING_PERMISSION`)
+          description: >-
+            The token lacks the `transfers:read` scope and is not a bank officer's, which has `ledger:admin` and no scope of a
+            customer or a service (`MISSING_PERMISSION`)
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
         "404":
-          description: No such transfer, or another customer sent it; the two look the same (`TRANSFER_NOT_FOUND`)
+          description: >-
+            No such transfer, or, for a customer, another customer sent it; the two look the same (`TRANSFER_NOT_FOUND`). A
+            sign-in with `transfers:read` is a customer's, even if it has `ledger:admin` as well (sign-in.md Q14)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: The token cannot be checked, because the identity provider is down (sign-in.md Q10) (`TEMPORARILY_UNAVAILABLE`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /api/v1/transfers/{id}/reversal:
+    post:
+      summary: Reverse a transfer
+      description: >-
+        Gives the sender the amount and the fee back. Only for a bank officer, who is taken from the token, never from the
+        request (reverse-transfer.md Rules 1 and 7)
+      security:
+        - officerToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: >-
+            A unique value the client creates for one intended reversal and sends again on every retry; never blank. Keys are
+            separate per bank officer and remembered for 24 hours (reverse-transfer.md Rule 5)
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  description: >-
+                    Why the transfer is reversed; never blank, and without a NUL character. Kept with the officer and the time
+                    (Rule 7)
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+                  examples: ["Sent twice by mistake, customer called"]
+      responses:
+        "201":
+          description: The transfer is REVERSED, and the money is back
+          headers:
+            Location:
+              $ref: "#/components/headers/Location"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/Idempotent-Replayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Transfer"
+        "202":
+          description: >-
+            The ledger was asked, but did not answer in time. The money may be back already, so this is not a failure. The
+            transfer is still COMPLETED (reverse-transfer.md Rule 6)
+          headers:
+            Location:
+              $ref: "#/components/headers/Location"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/Idempotent-Replayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Transfer"
+        "400":
+          description: >-
+            The Idempotency-Key header is missing, blank or longer than 255 characters (Rule 5), the id is not a UUID, or the body
+            is missing, or its reason is missing, blank, longer than 500 characters or contains a NUL character (Rule 7)
+            (`VALIDATION_FAILED`). Nothing is stored, and the key is not used up
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: No token, or an invalid one (`UNAUTHENTICATED`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: >-
+            The token lacks the `ledger:admin` scope, or has a scope of a customer (sign-in.md Q14) or `ledger:book`
+            (book-journal-entry.md Q17) as well (`MISSING_PERMISSION`). The answer is the same whether the transfer exists or not
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such transfer (`TRANSFER_NOT_FOUND`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: >-
+            The transfer is not COMPLETED (`TRANSFER_NOT_REVERSIBLE`, reverse-transfer.md Rule 2). One that is REQUESTED or
+            PENDING can be reversed once it is COMPLETED; one that is REJECTED or REVERSED never can. Or another reversal of it is
+            under way (Rule 6). Nothing is stored. Or the ledger knows no booking of this COMPLETED transfer, which must never
+            happen (Rule 4): then the reversal is kept as REFUSED
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/Idempotent-Replayed"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: >-
+            The ledger refused the reversal, because the receiver does not hold the amount any more (`INSUFFICIENT_FUNDS`) or
+            one of the two accounts is closed (`ACCOUNT_CLOSED`). Nothing was given back, and the transfer is still COMPLETED.
+            The reversal is kept as REFUSED, and a new one can be asked for with a new key (reverse-transfer.md Rule 4). Or the
+            officer already used the key for another transfer or with another reason (`IDEMPOTENCY_KEY_REUSED`, Rule 5): nothing
+            is reversed
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/Idempotent-Replayed"
           content:
             application/problem+json:
               schema:
@@ -174,6 +313,13 @@ paths:
                 $ref: "#/components/schemas/Problem"
 components:
   securitySchemes:
+    officerToken:
+      description: >-
+        A bank officer's token from Keycloak, with `ledger:admin` and no scope of a customer or a service. Its `sub` is the
+        officer id, a UUID
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
     customerToken:
       description: A customer's token from Keycloak. Its `sub` is the customer id, a UUID
       type: http
@@ -186,8 +332,9 @@ components:
         type: string
     Idempotent-Replayed:
       description: >-
-        `true` when an earlier request with this key created the transfer, so nothing new was sent; absent otherwise. The
-        answer shows the transfer as it is now, not the first response again (Rule 5, Q9)
+        `true` when an earlier request with this key created the transfer, or asked for its reversal, so nothing new was done;
+        absent otherwise. The answer shows the transfer as it is now, not the first response again (Rule 5, Q9). A refused
+        reversal is answered with its refusal again (reverse-transfer.md Q5)
       schema:
         type: string
         enum: ["true"]
@@ -202,11 +349,17 @@ components:
         state:
           description: REJECTED only when it is looked up. The answer to sending it is then a problem
           type: string
-          enum: [REQUESTED, COMPLETED, PENDING, REJECTED]
+          enum: [REQUESTED, COMPLETED, PENDING, REJECTED, REVERSED]
         rejectionReason:
           description: Why the ledger refused the booking. Only for a REJECTED transfer; absent otherwise (Q18)
           type: string
           enum: [INSUFFICIENT_FUNDS, ACCOUNT_CLOSED, CURRENCY_MISMATCH]
+        reversedAt:
+          description: >-
+            When the ledger booked the reversal, in UTC. Only for a REVERSED transfer; absent otherwise (reverse-transfer.md
+            Rule 7, Q13)
+          type: string
+          format: date-time
         fromAccountId:
           type: string
           format: uuid
@@ -232,6 +385,37 @@ components:
           description: When the customer asked for it, in UTC
           type: string
           format: date-time
+        reversals:
+          description: >-
+            Every reversal that was asked for, oldest first; empty when there was none. Only when a bank officer looks the
+            transfer up; absent otherwise (reverse-transfer.md Q1, Q8, Q10)
+          type: array
+          items:
+            $ref: "#/components/schemas/Reversal"
+    Reversal:
+      description: A bank officer's request to give the money back, and what became of it
+      type: object
+      required: [state, officerId, requestedAt, reason]
+      properties:
+        state:
+          description: PENDING until the ledger has answered, then DONE or REFUSED
+          type: string
+          enum: [PENDING, DONE, REFUSED]
+        refusalReason:
+          description: >-
+            Why the ledger refused the reversal. Only for a REFUSED one; absent otherwise. `ENTRY_NOT_FOUND` means that the
+            ledger knows no booking of the transfer (reverse-transfer.md Rule 4)
+          type: string
+          enum: [INSUFFICIENT_FUNDS, ACCOUNT_CLOSED, ENTRY_NOT_FOUND]
+        officerId:
+          type: string
+          format: uuid
+        requestedAt:
+          description: When the officer asked for it, in UTC
+          type: string
+          format: date-time
+        reason:
+          type: string
     Problem:
       description: RFC 9457 problem details
       type: object
@@ -247,7 +431,7 @@ components:
           type: string
         code:
           type: string
-          enum: [VALIDATION_FAILED, UNAUTHENTICATED, MISSING_PERMISSION, ACCOUNT_NOT_FOUND, IDEMPOTENCY_KEY_REUSED, INSUFFICIENT_FUNDS, ACCOUNT_CLOSED, CURRENCY_MISMATCH, TRANSFER_NOT_FOUND, TEMPORARILY_UNAVAILABLE]
+          enum: [VALIDATION_FAILED, UNAUTHENTICATED, MISSING_PERMISSION, ACCOUNT_NOT_FOUND, IDEMPOTENCY_KEY_REUSED, INSUFFICIENT_FUNDS, ACCOUNT_CLOSED, CURRENCY_MISMATCH, TRANSFER_NOT_FOUND, TRANSFER_NOT_REVERSIBLE, TEMPORARILY_UNAVAILABLE]
         transferId:
           description: The REJECTED transfer; only when the ledger refused the booking
           type: string

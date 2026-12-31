@@ -46,6 +46,9 @@ paths:
   refuses to delete an unpublished event (`outbox_event_only_published_deleted`), and the TCP settings on the database (keepalive and
   `tcp_user_timeout`), which free the locks of a host that disappeared (ADR 11). In `transfers-service`: the primary key of
   `transfer_request` (customer and key), which lets one of two simultaneous requests in, and its deferred foreign key to `transfer`, so no
-  key is kept without its transfer (`send-transfer.md` Rule 5).
+  key is kept without its transfer (`send-transfer.md` Rule 5); the same two for `transfer_reversal_request` (officer and key) and its
+  reversal (`reverse-transfer.md` Rule 5); and the unique index `transfer_reversal_one_at_a_time`, which lets only one
+  reversal of a transfer be under way or done (`reverse-transfer.md` Rules 5 and 6), and the `CHECK`s that a reversal has a refusal reason
+  exactly when it is REFUSED (its Q5), and a transfer the time of its reversal exactly when it is REVERSED (its Q13).
 
 Tests: `@DataJpaTest` on PostgreSQL through Testcontainers, never H2. See `test-rules.md`.

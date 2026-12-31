@@ -15,10 +15,7 @@ import com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo
 import com.github.tomakehurst.wiremock.client.WireMock.urlMatching
 import com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration.options
-import com.github.tomakehurst.wiremock.extension.ResponseDefinitionTransformerV2
 import com.github.tomakehurst.wiremock.http.Fault
-import com.github.tomakehurst.wiremock.http.ResponseDefinition
-import com.github.tomakehurst.wiremock.stubbing.ServeEvent
 import com.github.tomakehurst.wiremock.stubbing.StubMapping
 import io.github.alexandervoyuev.ledgerpayments.transfers.TestClock
 import io.github.alexandervoyuev.ledgerpayments.transfers.TestTokens
@@ -1306,7 +1303,8 @@ class SendTransferIT(
 
         private val balances = LedgerBalances()
 
-        private val ledger = WireMockServer(options().dynamicPort().extensions(balances)).apply { start() }
+        private val ledger =
+            WireMockServer(options().bindAddress("127.0.0.1").dynamicPort().extensions(balances)).apply { start() }
 
         @JvmStatic
         @DynamicPropertySource
@@ -1317,82 +1315,8 @@ class SendTransferIT(
     }
 }
 
-private fun problem(
-    status: Int,
-    code: String,
-) = aResponse()
-    .withStatus(status)
-    .withHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_PROBLEM_JSON_VALUE)
-    .withBody(
-        """
-        {"title": "Refused", "status": $status, "detail": "Refused", "instance": "/internal", "code": "$code"}
-        """,
-    )
-
 private data class SentPosting(
     val account: String,
     val amountMinor: Long,
     val currency: String,
 )
-
-/**
- * The balances of the stand-in ledger. It books all postings of a request or none, one request at a time, and never
- * takes an account below zero (`book-journal-entry.md` Rule 3). A repeated request books nothing more (its Rule 5).
- */
-private class LedgerBalances : ResponseDefinitionTransformerV2 {
-    private val json = JsonMapper()
-    private val minorOf = mutableMapOf<String, Long>()
-    private val booked = mutableListOf<String>()
-
-    override fun getName() = NAME
-
-    override fun applyGlobally() = false
-
-    @Synchronized
-    fun open(
-        account: String,
-        minor: Long,
-    ) {
-        minorOf[account] = minor
-    }
-
-    @Synchronized
-    fun of(account: String): Long = minorOf.getValue(account)
-
-    /** The `Idempotency-Key` of every booking, in order. */
-    @Synchronized
-    fun booked(): List<String> = booked.toList()
-
-    @Synchronized
-    fun forget() {
-        minorOf.clear()
-        booked.clear()
-    }
-
-    @Synchronized
-    override fun transform(serveEvent: ServeEvent): ResponseDefinition {
-        val key = serveEvent.request.getHeader("Idempotency-Key")
-        val refused = key !in booked && !book(key, serveEvent)
-        return if (refused) problem(422, "INSUFFICIENT_FUNDS").build() else serveEvent.responseDefinition
-    }
-
-    /** False when an account does not cover its posting. Then nothing is booked. */
-    private fun book(
-        key: String,
-        serveEvent: ServeEvent,
-    ): Boolean {
-        val after =
-            json.readTree(serveEvent.request.body).required("postings").associate {
-                val account = it.required("accountId").asString()
-                account to of(account) + it.required("amountMinor").longValue()
-            }
-        if (after.values.any { it < 0 }) return false
-        minorOf += after
-        booked += key
-        return true
-    }
-
-    companion object {
-        const val NAME = "ledger-balances"
-    }
-}

@@ -19,6 +19,7 @@ import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.InvalidTr
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.LedgerUnavailableException
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Money
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Transfer
+import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.TransferId
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.TransferRejection
 import io.kotest.assertions.throwables.shouldThrowExactly
 import io.kotest.matchers.shouldBe
@@ -217,6 +218,8 @@ internal class SendTransferPropertyTest(
                 Ledger.IS_DOWN -> error("Asked to book, although no account could be checked")
             }
         }
+
+        override fun reverse(transfer: TransferId) = error("No transfer is reversed here")
     }
 
     private companion object {

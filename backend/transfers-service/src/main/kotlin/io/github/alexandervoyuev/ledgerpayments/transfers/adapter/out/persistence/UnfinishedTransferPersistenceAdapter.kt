@@ -7,8 +7,6 @@ import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Transfer
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.TransferState
 import org.jooq.Condition
 import org.jooq.DSLContext
-import org.jooq.Field
-import org.jooq.impl.DSL.case_
 import org.jooq.impl.DSL.coalesce
 import org.jooq.impl.DSL.select
 import org.springframework.stereotype.Repository
@@ -20,13 +18,11 @@ import java.time.Instant
 internal class UnfinishedTransferPersistenceAdapter(
     private val jooq: DSLContext,
 ) : UnfinishedTransferRepository {
-    private val attemptsMade = coalesce(TRANSFER.RECOVERY_ATTEMPTS, 0)
-
     override fun takeNextDue(now: Instant): Transfer? =
         jooq
             .update(TRANSFER)
-            .set(TRANSFER.RECOVERY_ATTEMPTS, attemptsMade.plus(1))
-            .set(TRANSFER.RECOVERY_DUE_AT, dueAgain(now))
+            .set(TRANSFER.RECOVERY_ATTEMPTS, attemptsMade(TRANSFER.RECOVERY_ATTEMPTS).plus(1))
+            .set(TRANSFER.RECOVERY_DUE_AT, dueAgain(TRANSFER.RECOVERY_ATTEMPTS, now))
             .where(
                 TRANSFER.ID.eq(
                     select(TRANSFER.ID)
@@ -55,12 +51,4 @@ internal class UnfinishedTransferPersistenceAdapter(
                     .le(now)
                     .or(TRANSFER.RECOVERY_DUE_AT.isNull.and(TRANSFER.CREATED_AT.le(now - firstAfter))),
             )
-
-    private fun dueAgain(now: Instant): Field<Instant?> {
-        val afterFirstAttempts: Map<Int?, Instant?> =
-            RecoverySchedule.FIRST_PAUSES.withIndex().associate { (made, pause) -> made to now + pause }
-        return case_(attemptsMade)
-            .mapValues(afterFirstAttempts)
-            .otherwise(now + RecoverySchedule.LONGEST_PAUSE)
-    }
 }

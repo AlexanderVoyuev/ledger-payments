@@ -30,12 +30,13 @@ internal fun nameOf(state: TransferState) =
         TransferState.Pending -> "PENDING"
         TransferState.Completed -> "COMPLETED"
         is TransferState.Rejected -> "REJECTED"
+        is TransferState.Reversed -> "REVERSED"
     }
 
 internal fun reasonOf(state: TransferState) =
     when (state) {
         is TransferState.Rejected -> nameOf(state.reason)
-        TransferState.Requested, TransferState.Pending, TransferState.Completed -> null
+        TransferState.Requested, TransferState.Pending, TransferState.Completed, is TransferState.Reversed -> null
     }
 
 private fun stateOf(row: TransferRecord): TransferState =
@@ -44,6 +45,7 @@ private fun stateOf(row: TransferRecord): TransferState =
         "PENDING" -> TransferState.Pending
         "COMPLETED" -> TransferState.Completed
         "REJECTED" -> TransferState.Rejected(rejectionOf(row))
+        "REVERSED" -> TransferState.Reversed(checkNotNull(row.reversedAt) { "Transfer ${row.id} has no time" })
         else -> error("Transfer ${row.id} has the unknown state ${row.state}")
     }
 

@@ -374,7 +374,7 @@ class SignInIT {
     @DisplayName("Rule 5: Must give each kind of identity only its own permissions")
     class Rule5 {
 
-        // Transfers are sent and reversed at transfers-service, which is not built yet, so for them only the permission is checked.
+        // Transfers are sent and reversed at transfers-service, so for them only the permission is checked.
         @ParameterizedTest(name = "{0}: {1}")
         @CsvSource(delimiter = '|', textBlock = """
                 # identity          | may
@@ -562,7 +562,7 @@ class SignInIT {
 
     }
 
-    // The counter-example with the PENDING transfer belongs to transfers-service, which is not built yet.
+    // The counter-example with the PENDING transfer is tested in transfers-service.
     @Nested
     @DisplayName("Rule 6: Must end a sign-in after a limited time")
     class Rule6 {
@@ -716,7 +716,7 @@ class SignInIT {
 
     }
 
-    // The example with a transfer belongs to transfers-service, which is not built yet.
+    // The examples about sending are tested in transfers-service.
     @Nested
     @DisplayName("Rule 7: Must keep working for signed-in customers while the identity provider is down")
     class Rule7 {

@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.service.annotation.GetExchange
 import org.springframework.web.service.annotation.PostExchange
+import java.time.Instant
 import java.util.UUID
 
 /** The part of `docs/api/ledger-service.yaml` that this service uses. */
@@ -28,6 +29,15 @@ internal interface LedgerApi {
         @RequestHeader("Idempotency-Key") requestId: UUID,
         @RequestBody booking: BookingRequest,
     )
+
+    /**
+     * Sends no body: the ledger builds the mirror of the booking itself (reverse-journal-entry.md Q1). Null when the
+     * answer has none, which the ledger never sends.
+     */
+    @PostExchange("/internal/reversals")
+    fun reverse(
+        @RequestHeader("Idempotency-Key") transferId: UUID,
+    ): BookedEntryResponse?
 }
 
 internal data class CustomerAccountResponse(
@@ -43,6 +53,10 @@ internal data class BankAccountsResponse(
         val id: UUID,
     )
 }
+
+internal data class BookedEntryResponse(
+    val bookedAt: Instant,
+)
 
 internal data class BookingRequest(
     val kind: String,

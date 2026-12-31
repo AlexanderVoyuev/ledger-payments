@@ -35,10 +35,22 @@ open class DefaultSchema : SchemaImpl(DSL.name(""), io.github.alexandervoyuev.le
      */
     val TRANSFER_REQUEST: io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferRequest get() = io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferRequest.TRANSFER_REQUEST
 
+    /**
+     * The table <code>transfer_reversal</code>.
+     */
+    val TRANSFER_REVERSAL: io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferReversal get() = io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferReversal.TRANSFER_REVERSAL
+
+    /**
+     * The table <code>transfer_reversal_request</code>.
+     */
+    val TRANSFER_REVERSAL_REQUEST: io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferReversalRequest get() = io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferReversalRequest.TRANSFER_REVERSAL_REQUEST
+
     override fun getCatalog(): Catalog = io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.DefaultCatalog.DEFAULT_CATALOG
 
     override fun getTables(): List<Table<*>> = listOf(
         io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.Transfer.TRANSFER,
-        io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferRequest.TRANSFER_REQUEST
+        io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferRequest.TRANSFER_REQUEST,
+        io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferReversal.TRANSFER_REVERSAL,
+        io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferReversalRequest.TRANSFER_REVERSAL_REQUEST
     )
 }
