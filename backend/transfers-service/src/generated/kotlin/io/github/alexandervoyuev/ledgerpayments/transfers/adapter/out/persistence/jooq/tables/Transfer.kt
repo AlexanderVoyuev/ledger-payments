@@ -137,6 +137,11 @@ open class Transfer(
      */
     val RECOVERY_DUE_AT: TableField<io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.records.TransferRecord, Instant?> = createField(DSL.name("recovery_due_at"), SQLDataType.INSTANT, this, "")
 
+    /**
+     * The column <code>transfer.reversed_at</code>.
+     */
+    val REVERSED_AT: TableField<io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.records.TransferRecord, Instant?> = createField(DSL.name("reversed_at"), SQLDataType.INSTANT, this, "")
+
     private constructor(alias: Name, aliased: Table<io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.records.TransferRecord>?): this(alias, null, null, null, aliased, null, null)
     private constructor(alias: Name, aliased: Table<io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.records.TransferRecord>?, parameters: Array<Field<*>?>?): this(alias, null, null, null, aliased, parameters, null)
     private constructor(alias: Name, aliased: Table<io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.records.TransferRecord>?, where: Condition?): this(alias, null, null, null, aliased, null, where)
@@ -187,6 +192,22 @@ open class Transfer(
 
     val transferRequest: io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferRequest.TransferRequestPath
         get(): io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferRequest.TransferRequestPath = transferRequest()
+
+    private lateinit var _transferReversal: io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferReversal.TransferReversalPath
+
+    /**
+     * Get the implicit to-many join path to the <code>transfer_reversal</code>
+     * table
+     */
+    fun transferReversal(): io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferReversal.TransferReversalPath {
+        if (!this::_transferReversal.isInitialized)
+            _transferReversal = io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferReversal.TransferReversalPath(this, null, io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.keys.TRANSFER_REVERSAL__TRANSFER_REVERSAL_TRANSFER_ID_FKEY.inverseKey)
+
+        return _transferReversal;
+    }
+
+    val transferReversal: io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferReversal.TransferReversalPath
+        get(): io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferReversal.TransferReversalPath = transferReversal()
     override fun getChecks(): List<Check<io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.records.TransferRecord>> = listOf(
         Internal.createCheck(this, DSL.name("transfer_between_two_accounts"), "((from_account_id <> to_account_id))", true),
         Internal.createCheck(this, DSL.name("transfer_fee_has_account"), "(((fee_minor = 0) OR (fee_account_id IS NOT NULL)))", true),
@@ -196,7 +217,8 @@ open class Transfer(
         Internal.createCheck(this, DSL.name("transfer_recovery_attempts_counted"), "((recovery_attempts > 0))", true),
         Internal.createCheck(this, DSL.name("transfer_recovery_due_after_attempt"), "(((recovery_attempts IS NULL) = (recovery_due_at IS NULL)))", true),
         Internal.createCheck(this, DSL.name("transfer_rejection_reason_known"), "(((rejection_reason)::text = ANY ((ARRAY['INSUFFICIENT_FUNDS'::character varying, 'ACCOUNT_CLOSED'::character varying, 'CURRENCY_MISMATCH'::character varying])::text[])))", true),
-        Internal.createCheck(this, DSL.name("transfer_state_known"), "(((state)::text = ANY ((ARRAY['REQUESTED'::character varying, 'PENDING'::character varying, 'COMPLETED'::character varying, 'REJECTED'::character varying])::text[])))", true)
+        Internal.createCheck(this, DSL.name("transfer_reversed_at_only_when_reversed"), "((((state)::text = 'REVERSED'::text) = (reversed_at IS NOT NULL)))", true),
+        Internal.createCheck(this, DSL.name("transfer_state_known"), "(((state)::text = ANY ((ARRAY['REQUESTED'::character varying, 'PENDING'::character varying, 'COMPLETED'::character varying, 'REJECTED'::character varying, 'REVERSED'::character varying])::text[])))", true)
     )
     override fun `as`(alias: String): Transfer = Transfer(DSL.name(alias), this)
     override fun `as`(alias: Name): Transfer = Transfer(alias, this)

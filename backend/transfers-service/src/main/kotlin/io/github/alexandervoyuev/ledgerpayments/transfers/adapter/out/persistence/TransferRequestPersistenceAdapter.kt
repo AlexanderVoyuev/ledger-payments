@@ -4,6 +4,7 @@ import io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persiste
 import io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.references.TRANSFER_REQUEST
 import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`out`.TransferRequestRepository
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.CustomerId
+import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.RequestKey
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Transfer
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.TransferRequest
 import org.jooq.DSLContext
@@ -31,7 +32,7 @@ internal class TransferRequestPersistenceAdapter(
             .doUpdate()
             .set(TRANSFER_REQUEST.TRANSFER_ID, excluded(TRANSFER_REQUEST.TRANSFER_ID))
             .set(TRANSFER_REQUEST.RECEIVED_AT, excluded(TRANSFER_REQUEST.RECEIVED_AT))
-            .where(TRANSFER_REQUEST.RECEIVED_AT.le(TransferRequest.rememberedAfter(request.receivedAt)))
+            .where(TRANSFER_REQUEST.RECEIVED_AT.le(RequestKey.rememberedAfter(request.receivedAt)))
             .execute() == 1
 
     override fun findTransfer(
@@ -47,7 +48,7 @@ internal class TransferRequestPersistenceAdapter(
                         .from(TRANSFER_REQUEST)
                         .where(TRANSFER_REQUEST.CUSTOMER_ID.eq(customer.value))
                         .and(TRANSFER_REQUEST.IDEMPOTENCY_KEY.eq(key))
-                        .and(TRANSFER_REQUEST.RECEIVED_AT.gt(TransferRequest.rememberedAfter(now))),
+                        .and(TRANSFER_REQUEST.RECEIVED_AT.gt(RequestKey.rememberedAfter(now))),
                 ),
             ).fetchOne()
             ?.let(::transferOf)

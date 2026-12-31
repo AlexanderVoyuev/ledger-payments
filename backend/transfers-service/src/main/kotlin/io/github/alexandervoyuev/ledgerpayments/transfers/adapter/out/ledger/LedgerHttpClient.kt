@@ -2,13 +2,16 @@ package io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.ledger
 
 import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`out`.BookingResult
 import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`out`.LedgerClient
+import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`out`.ReversalResult
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.AccountId
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Currency
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.CustomerAccount
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.CustomerId
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.LedgerUnavailableException
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Money
+import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.ReversalRefusal
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Transfer
+import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.TransferId
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.TransferRejection
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
@@ -56,11 +59,30 @@ internal class LedgerHttpClient(
             ledger.book(transfer.id.value, BookingRequest.of(transfer))
             BookingResult.Booked
         } catch (ex: RestClientResponseException) {
-            refusal(ex)?.let(BookingResult::Refused) ?: unknown(transfer, ex)
+            REJECTIONS.reasonIn(ex)?.let(BookingResult::Refused)
+                ?: BookingResult.Unknown.also { logUndecided("booking", transfer.id, ex.message) }
         } catch (ex: RestClientException) {
-            unknown(transfer, ex)
+            BookingResult.Unknown.also { logUndecided("booking", transfer.id, ex.message) }
         } catch (ex: OAuth2AuthorizationException) {
-            unknown(transfer, ex)
+            BookingResult.Unknown.also { logUndecided("booking", transfer.id, ex.message) }
+        }
+
+    override fun reverse(transfer: TransferId): ReversalResult =
+        try {
+            ledger.reverse(transfer.value)?.let { ReversalResult.Reversed(it.bookedAt) }
+                ?: ReversalResult.Unknown.also { logUndecided("reversal", transfer, "it has no body") }
+        } catch (ex: RestClientResponseException) {
+            val reason = REFUSED_REVERSALS.reasonIn(ex)
+            if (reason == ReversalRefusal.NothingToReverse) {
+                // Alerts the operator: only a completed transfer is reversed, so the two services disagree.
+                log.error("The ledger knows no booking of the completed transfer {}", transfer.value)
+            }
+            reason?.let(ReversalResult::Refused)
+                ?: ReversalResult.Unknown.also { logUndecided("reversal", transfer, ex.message) }
+        } catch (ex: RestClientException) {
+            ReversalResult.Unknown.also { logUndecided("reversal", transfer, ex.message) }
+        } catch (ex: OAuth2AuthorizationException) {
+            ReversalResult.Unknown.also { logUndecided("reversal", transfer, ex.message) }
         }
 
     private fun askForFeeAccounts(currency: Currency): List<AccountId> =
@@ -77,16 +99,15 @@ internal class LedgerHttpClient(
             throw LedgerUnavailableException(ex)
         }
 
-    private fun refusal(answer: RestClientResponseException): TransferRejection? =
-        REJECTIONS.entries.firstOrNull { answer.isProblem(HttpStatus.UNPROCESSABLE_CONTENT, it.key) }?.value
+    /** Null when the answer is none of these refusals, so it decides nothing. */
+    private fun <R> Map<String, R>.reasonIn(answer: RestClientResponseException): R? =
+        entries.firstOrNull { answer.isProblem(HttpStatus.UNPROCESSABLE_CONTENT, it.key) }?.value
 
-    private fun unknown(
-        transfer: Transfer,
-        ex: Exception,
-    ): BookingResult {
-        log.warn("The ledger gave no answer that decides transfer {}: {}", transfer.id.value, ex.message)
-        return BookingResult.Unknown
-    }
+    private fun logUndecided(
+        asked: String,
+        transfer: TransferId,
+        why: String?,
+    ) = log.warn("The ledger gave no answer that decides the {} of transfer {}: {}", asked, transfer.value, why)
 
     private fun RestClientResponseException.isProblem(
         status: HttpStatus,
@@ -109,6 +130,13 @@ internal class LedgerHttpClient(
                 "INSUFFICIENT_FUNDS" to TransferRejection.InsufficientFunds,
                 "ACCOUNT_CLOSED" to TransferRejection.AccountClosed,
                 "CURRENCY_MISMATCH" to TransferRejection.CurrencyMismatch,
+            )
+
+        val REFUSED_REVERSALS =
+            mapOf(
+                "INSUFFICIENT_FUNDS" to ReversalRefusal.InsufficientFunds,
+                "ACCOUNT_CLOSED" to ReversalRefusal.AccountClosed,
+                "ENTRY_NOT_FOUND" to ReversalRefusal.NothingToReverse,
             )
     }
 }

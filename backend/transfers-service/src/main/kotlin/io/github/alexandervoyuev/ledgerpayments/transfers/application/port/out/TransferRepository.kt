@@ -7,7 +7,10 @@ import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.TransferI
 interface TransferRepository {
     fun add(transfer: Transfer)
 
-    /** Stores the new state of a transfer that is not decided yet. Fails if it is: an outcome never changes. */
+    /**
+     * Stores the new state of a transfer that is not decided yet. Fails if it is: an outcome never changes, except that
+     * a completed transfer, and no other, can be reversed.
+     */
     fun update(transfer: Transfer)
 
     /** The transfer as it is now, whoever sent it. */

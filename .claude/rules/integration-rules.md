@@ -31,6 +31,11 @@ Commands are synchronous REST (`RestClient` HTTP interfaces). Facts are Kafka ev
 - Every call has a timeout (connect 500 ms, read 2 s), and later a Resilience4j circuit breaker, which is not built yet. The recovery job
   retries, with the pauses of ADR 7. Only idempotent calls are retried.
 - **A timeout is not a failure**: the booking may have happened. The transfer becomes PENDING (202), never REJECTED.
+- A reversal sends the transfer's id as its key too, and no body: the ledger builds the mirror. Without an answer the reversal stays pending
+  (202) and the transfer COMPLETED. Only a 422 with `INSUFFICIENT_FUNDS`, `ACCOUNT_CLOSED` or `ENTRY_NOT_FOUND` refuses it
+  (`reverse-transfer.md` Rules 4 and 6). A 201 must say when the reversal was booked (`bookedAt`), because the sender sees that time (its
+  Q13); one that does not is no answer either. `ENTRY_NOT_FOUND` for a completed transfer means that the two services disagree, so
+  `LedgerHttpClient` alerts the operator with an ERROR line each time.
 - Look the customer's key up before any call to the ledger, so a repeat is answered while the ledger is down. If the ledger does not answer
   the look-up of the accounts, or cannot name its fee accounts, no booking was asked for: 503, nothing stored, the key unused
   (`send-transfer.md` Q13).
@@ -39,12 +44,15 @@ Commands are synchronous REST (`RestClient` HTTP interfaces). Facts are Kafka ev
 
 - Every copy of the service looks every second for transfers that are due (`RecoveryJob`).
 - Retries PENDING transfers through an inbound port, with the same key. It never creates a new one.
+- Retries pending reversals in the same way, with the same pauses (`UnfinishedReversalRepository`, `reverse-transfer.md` Rule 6).
+  An officer's request and the job can ask about the same reversal: both store the answer through `ReversalOutcome.decide`, which keeps
+  the first outcome (Q12).
 - Also retries REQUESTED transfers older than a minute: a crash between saving the transfer and calling `ledger-service` leaves them.
 - Takes them with `FOR UPDATE SKIP LOCKED`, keeps trying with growing pauses until the ledger answers, and alerts after one hour. It never
   marks a transfer REJECTED without the ledger's answer (`send-transfer.md` Q10).
-- The alert (`UnfinishedTransferAlert`) is an ERROR line, once for each transfer that turns an hour old, so a stuck one does not hide the
-  next. It names the ten oldest. It runs at a fixed rate: the job can hold the thread of the fixed-delay tasks while the ledger does not
-  answer.
+- The alerts (`UnfinishedTransferAlert`, `UnfinishedReversalAlert`) are ERROR lines, once for each transfer or reversal that turns an hour
+  old, so a stuck one does not hide the next (`LateAnswers`). Each names the ten oldest, a reversal by its transfer. They run at a fixed
+  rate: the job can hold the thread of the fixed-delay tasks while the ledger does not answer.
 - Takes the transfer that has waited longest for its turn, not the oldest one, or transfers without an answer would hold up the others.
 - Taking a transfer sets its next time in the same statement (`UnfinishedTransferRepository`, `RecoverySchedule`). Commit it before the
   ledger is asked.

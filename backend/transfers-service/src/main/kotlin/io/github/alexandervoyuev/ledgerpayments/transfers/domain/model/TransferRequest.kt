@@ -1,6 +1,5 @@
 package io.github.alexandervoyuev.ledgerpayments.transfers.domain.model
 
-import java.time.Duration
 import java.time.Instant
 
 /**
@@ -12,11 +11,4 @@ data class TransferRequest(
     val key: String,
     val transfer: TransferId,
     val receivedAt: Instant,
-) {
-    companion object {
-        private val REMEMBERED_FOR = Duration.ofHours(24)
-
-        /** At [now], a request is remembered only if it was received after the returned moment. */
-        fun rememberedAfter(now: Instant): Instant = now.minus(REMEMBERED_FOR)
-    }
-}
+)

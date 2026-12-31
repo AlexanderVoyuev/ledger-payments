@@ -2,18 +2,14 @@ package io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`in`.web
 
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.AccountNotFoundException
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.IdempotencyKeyReusedException
+import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.InvalidReversalException
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.InvalidTransferException
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.LedgerUnavailableException
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.TransferRejection
 import org.slf4j.LoggerFactory
-import org.springframework.core.MethodParameter
 import org.springframework.http.HttpStatus
-import org.springframework.http.MediaType
 import org.springframework.http.ProblemDetail
-import org.springframework.http.converter.HttpMessageConverter
 import org.springframework.http.converter.HttpMessageNotReadableException
-import org.springframework.http.server.ServerHttpRequest
-import org.springframework.http.server.ServerHttpResponse
 import org.springframework.security.access.AccessDeniedException
 import org.springframework.security.authentication.AuthenticationServiceException
 import org.springframework.security.core.AuthenticationException
@@ -22,12 +18,10 @@ import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.method.annotation.HandlerMethodValidationException
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
-import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice
-import java.net.URI
 
 /** Every error is a problem body with a `code`, as in the other services (`web-rules.md`). */
 @RestControllerAdvice
-internal class ApiExceptionHandler : ResponseBodyAdvice<ProblemDetail> {
+internal class ApiExceptionHandler {
     @ExceptionHandler(AuthenticationException::class)
     fun unauthenticated() = problem(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Sign in to use this API")
 
@@ -52,6 +46,7 @@ internal class ApiExceptionHandler : ResponseBodyAdvice<ProblemDetail> {
     /** The key is the only header a request must have, and the only parameter with constraints. */
     @ExceptionHandler(
         HttpMessageNotReadableException::class,
+        InvalidReversalException::class,
         InvalidTransferException::class,
         MissingRequestHeaderException::class,
         HandlerMethodValidationException::class,
@@ -62,8 +57,8 @@ internal class ApiExceptionHandler : ResponseBodyAdvice<ProblemDetail> {
             HttpStatus.BAD_REQUEST,
             "VALIDATION_FAILED",
             when (ex) {
-                is HttpMessageNotReadableException -> "The request body is missing or not a valid transfer"
-                is InvalidTransferException -> ex.message
+                is HttpMessageNotReadableException -> "The request body is missing or not valid"
+                is InvalidReversalException, is InvalidTransferException -> ex.message
                 is MethodArgumentTypeMismatchException -> "Parameter ${ex.name} is not valid"
                 else -> "The Idempotency-Key header is required: 1 to 255 characters, not only spaces"
             },
@@ -77,6 +72,13 @@ internal class ApiExceptionHandler : ResponseBodyAdvice<ProblemDetail> {
     @ExceptionHandler
     fun transferNotFound(ex: TransferNotFoundException) =
         problem(HttpStatus.NOT_FOUND, "TRANSFER_NOT_FOUND", ex.message)
+
+    @ExceptionHandler
+    fun transferNotReversible(ex: TransferNotReversibleException) =
+        problem(HttpStatus.CONFLICT, "TRANSFER_NOT_REVERSIBLE", ex.message)
+
+    @ExceptionHandler
+    fun reversalRefused(ex: ReversalRefusedException) = problem(HttpStatus.UNPROCESSABLE_CONTENT, ex.code, ex.message)
 
     @ExceptionHandler
     fun idempotencyKeyReused(ex: IdempotencyKeyReusedException) =
@@ -104,21 +106,6 @@ internal class ApiExceptionHandler : ResponseBodyAdvice<ProblemDetail> {
             "Transfers cannot be sent right now. Try again later",
         )
     }
-
-    override fun supports(
-        returnType: MethodParameter,
-        converterType: Class<out HttpMessageConverter<*>>,
-    ) = returnType.parameterType == ProblemDetail::class.java
-
-    /** Every error names the address that was asked for, without its query. */
-    override fun beforeBodyWrite(
-        body: ProblemDetail?,
-        returnType: MethodParameter,
-        selectedContentType: MediaType,
-        selectedConverterType: Class<out HttpMessageConverter<*>>,
-        request: ServerHttpRequest,
-        response: ServerHttpResponse,
-    ) = body?.apply { instance = URI.create(request.uri.rawPath) }
 
     private companion object {
         val log = LoggerFactory.getLogger(ApiExceptionHandler::class.java)

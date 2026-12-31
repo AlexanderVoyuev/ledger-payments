@@ -107,8 +107,8 @@ adapter/out/ledger/      HTTP client for ledger-service (transfers-service only)
 - Dependencies flow inward: adapter → application → domain.
 - Domain uses only the JDK (and the Kotlin standard library in `transfers-service`). Application adds only `@Service` and `@Transactional`.
 - Controllers NEVER contain logic. Inbound adapters call inbound ports only; outbound adapters implement outbound ports only.
-  The exception is upkeep that only watches or cleans what an outbound adapter stores, such as `OutboxAlert` and
-  `UnfinishedTransferAlert`: it lives beside that adapter with its own timer, and decides nothing about money.
+  The exception is upkeep that only watches or cleans what an outbound adapter stores, such as `OutboxAlert`,
+  `UnfinishedTransferAlert` and `UnfinishedReversalAlert`: it lives beside that adapter with its own timer, and decides nothing about money.
 - `HexagonalArchitectureTests` (ArchUnit) enforces these dependency rules in `ledger-service` and `transfers-service` (ADR 3).
 - Constructor injection only (no field `@Autowired`).
 
@@ -201,7 +201,7 @@ Verify coverage, service boundaries, no AI smells. Update CLAUDE.md or the match
 - UI mockups: https://claude.ai/artifact/BVYhvzwoawfaczHDSnmsDU
 - Architecture decisions: numbered ADRs in `docs/adr/`.
 
-## Status (2026-12-29)
+## Status (2026-12-31)
 
 `docs/specs/open-account.md` is agreed: rules 1 to 8 are implemented (Rule 8, added 2026-12-28 for `send-transfer.md`, shows a customer's
 account to a trusted service at `/internal/customer-accounts/{id}`; the rule 2 checks that needed bookings are tested with
@@ -229,28 +229,30 @@ included) was added the same day, Q13 (the key is looked up before the ledger is
 too), Q13 was extended to the ledger's fee accounts, and Q16 (one deadline of 1.5 seconds for all calls to the ledger), Q17 (a retry waits
 for a first request that is still being booked) and Q18 (looking up a rejected transfer shows why) were added. Rules 1 to 7 are implemented
 (`SendTransferIT`, and `SendTransferPropertyTest` for Rule 5), with WireMock in place of `ledger-service` and Keycloak; the recovery job has
-no circuit breaker yet. A `SignInIT` with the real Keycloak, for the examples of `sign-in.md` that wait for transfers, is
-not written yet.
-`docs/specs/reverse-transfer.md` is agreed (2026-12-28), with Q1 to Q8, for `transfers-service`; none of its rules is implemented, and it
-waits for `send-transfer.md`. Its Q1 lets a bank officer look up a single transfer, and its Q6 keeps a transfer COMPLETED while its
-reversal, a record of its own, is pending.
+no circuit breaker yet. `SignInIT` runs it with the real Keycloak.
+`docs/specs/reverse-transfer.md` is agreed (2026-12-28), with Q1 to Q13, for `transfers-service`; Rules 1 to 7 are
+implemented (`ReverseTransferIT`). Its Q1 lets a bank officer look up a single transfer, its Q6 keeps a transfer COMPLETED while its
+reversal, a record of its own, is pending, its Q9 (added 2026-12-30) shows both as they were at one moment, and its Q13 shows the sender the
+ledger's booking time of the reversal.
 `docs/specs/sign-in.md` is agreed (2026-12-26), with Q1 to Q18, for `api-gateway`, Keycloak and the permission checks of `ledger-service`;
 Rules 1, 2 and 5 are implemented and tested in `ledger-service` (`SignInIT`), Rules 3, 4, 6 and 7 in both services: each has a `SignInIT`.
-`transfers-service` checks its own permissions of Rule 5 (`TransferControllerTest`, `SendTransferIT`). The counter-example of Rule 6 with a
-PENDING transfer and the examples of Rule 7 about sending wait for a `SignInIT` there.
+`transfers-service` checks its own permissions of Rule 5 (`TransferControllerTest`, `SendTransferIT`); its `SignInIT` tests the
+counter-example of Rule 6 with a PENDING transfer and the two examples of Rule 7 about sending. What Rule 5 lets a bank officer do with
+transfers is tested in `ReverseTransferIT`.
 `docs/specs/ledger-under-load.md` is agreed (2026-12-28), with Q1 to Q5; Rules 1 to 4 are implemented as tests only, because it adds no
 behaviour: `LedgerUnderLoadIT` for Rules 1 to 3 and `LedgerPropertyTest` for Rule 4. Step 1 of the build order is complete.
 Update this section when a spec or rule changes state.
 
-Not in the build yet; add each with the first code that needs it: Resilience4j, OpenTelemetry and Jaeger, `integrationTest`, WireMock
-(so far only in `api-gateway`), Toxiproxy, contract tests. `ledger_owner` owns `ledger_db` and runs its migrations; `ledger-service`
+Not in the build yet; add each with the first code that needs it: Resilience4j, OpenTelemetry and Jaeger, `integrationTest`,
+Toxiproxy, contract tests. `ledger_owner` owns `ledger_db` and runs its migrations; `ledger-service`
 connects as `ledger_app`, and so do the tests (`TestcontainersConfiguration`). A test that starts the whole service also imports
 `KafkaTestcontainersConfiguration`, because the outbox relay runs in it.
 
 Build order:
 
 1. `ledger-service`: accounts (open, read, close) → book a journal entry → posting history → reversal → outbox → concurrency and property tests
-2. `transfers-service` and `api-gateway`: transfer → fee → idempotency → timeout and recovery → events → reversal → contract and failure tests
+2. `transfers-service` and `api-gateway`: transfer → fee → idempotency → timeout and recovery → reversal → events → contract and failure tests
+   (reversal before events since 2026-12-30: its spec is agreed, nothing reads `transfers.events` yet, and the events can then cover it)
 3. `frontend`: the three screens
 
 A struck rule in a spec (`~~Rule N~~`) keeps its number, so rule numbers never shift.

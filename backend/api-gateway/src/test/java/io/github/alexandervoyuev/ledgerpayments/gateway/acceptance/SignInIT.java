@@ -77,7 +77,8 @@ import tools.jackson.databind.node.ObjectNode;
 class SignInIT {
 
     /** Both services behind the gateway. Like them, it speaks HTTP/1.1 only. */
-    private static final WireMockServer SERVICES = new WireMockServer(options().dynamicPort().http2PlainDisabled(true));
+    private static final WireMockServer SERVICES = new WireMockServer(
+            options().bindAddress("127.0.0.1").dynamicPort().http2PlainDisabled(true));
 
     static {
         SERVICES.start();

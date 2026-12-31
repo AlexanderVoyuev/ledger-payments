@@ -69,6 +69,10 @@ open class TransferRecord private constructor() : UpdatableRecordImpl<TransferRe
         set(value): Unit = set(12, value)
         get(): Instant? = get(12) as Instant?
 
+    open var reversedAt: Instant?
+        set(value): Unit = set(13, value)
+        get(): Instant? = get(13) as Instant?
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -78,7 +82,7 @@ open class TransferRecord private constructor() : UpdatableRecordImpl<TransferRe
     /**
      * Create a detached, initialised TransferRecord
      */
-    constructor(id: UUID, senderId: UUID, fromAccountId: UUID, toAccountId: UUID, amountMinor: Long, currency: String, state: String, rejectionReason: String? = null, createdAt: Instant, feeMinor: Long, feeAccountId: UUID? = null, recoveryAttempts: Int? = null, recoveryDueAt: Instant? = null): this() {
+    constructor(id: UUID, senderId: UUID, fromAccountId: UUID, toAccountId: UUID, amountMinor: Long, currency: String, state: String, rejectionReason: String? = null, createdAt: Instant, feeMinor: Long, feeAccountId: UUID? = null, recoveryAttempts: Int? = null, recoveryDueAt: Instant? = null, reversedAt: Instant? = null): this() {
         this.id = id
         this.senderId = senderId
         this.fromAccountId = fromAccountId
@@ -92,6 +96,7 @@ open class TransferRecord private constructor() : UpdatableRecordImpl<TransferRe
         this.feeAccountId = feeAccountId
         this.recoveryAttempts = recoveryAttempts
         this.recoveryDueAt = recoveryDueAt
+        this.reversedAt = reversedAt
         resetTouchedOnNotNull()
     }
 }

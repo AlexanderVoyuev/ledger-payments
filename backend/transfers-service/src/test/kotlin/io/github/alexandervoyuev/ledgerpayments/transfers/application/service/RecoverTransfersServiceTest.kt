@@ -107,6 +107,8 @@ class RecoverTransfersServiceTest {
         override fun findCustomerAccount(id: AccountId) = error("The accounts were checked before")
 
         override fun findFeeAccounts(currency: Currency) = error("The fee account was chosen before")
+
+        override fun reverse(transfer: TransferId) = error("No transfer is reversed here")
     }
 
     private inner class StoredTransfers : TransferRepository {

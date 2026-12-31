@@ -25,12 +25,13 @@ paths:
 - Every public POST needs an `Idempotency-Key` header, otherwise 400. Same key and same body returns the first response plus
   `Idempotent-Replayed: true`. Same key and different body returns 422 `IDEMPOTENCY_KEY_REUSED`.
 - Exception for transfers: a repeat returns the transfer's current state, not the first response, so a transfer first answered as PENDING
-  shows COMPLETED or REJECTED once it is finished (`send-transfer.md` Q9). A REJECTED transfer uses up its key (Q8).
+  shows COMPLETED or REJECTED once it is finished (`send-transfer.md` Q9). A REJECTED transfer uses up its key (Q8). A repeated reversal
+  shows the transfer as it is now too, or its refusal again (`reverse-transfer.md` Rule 5 and Q5).
 
 | Status | When |
 |---|---|
 | 200 / 201 | query / create |
-| 202 | transfer still PENDING, or a repeat of one that is still REQUESTED (`send-transfer.md` Q17) |
+| 202 | transfer still PENDING, or a repeat of one that is still REQUESTED (`send-transfer.md` Q17); or a reversal that the ledger has not answered for, while the transfer is still COMPLETED (`reverse-transfer.md` Rule 6) |
 | 400 | validation |
 | 401 | not signed in: no token, or an invalid one |
 | 403 | missing scope |
@@ -44,6 +45,8 @@ paths:
   (`book-journal-entry.md` Q18, `send-transfer.md` Q14). In a transfer, a sender's account that is not the caller's own looks the same.
 - A REJECTED transfer is 422 with the code of its reason, plus `transferId` in the problem body (`send-transfer.md` Q14).
   That is the answer to sending it. Looking it up is 200 with the state REJECTED and the same code as `rejectionReason` (Q18).
+- A reversal that the ledger refused is 422 with the code of the refusal, or 409 `TRANSFER_NOT_REVERSIBLE` if the ledger knows no booking.
+  The look-up shows it to an officer as REFUSED, with the ledger's own code as `refusalReason` (`reverse-transfer.md` Rule 4).
 
 - Errors are RFC 9457 `ProblemDetail` (`application/problem+json`) plus `code` and `traceId`. Codes: `VALIDATION_FAILED`, `UNAUTHENTICATED`,
   `MISSING_PERMISSION`, `ACCOUNT_NOT_FOUND`, `ACCOUNT_LIMIT_REACHED`, `ACCOUNT_CLOSED`, `ACCOUNT_NOT_EMPTY`, `CURRENCY_MISMATCH`, `INSUFFICIENT_FUNDS`,
@@ -62,8 +65,8 @@ not the caller's own needs `ledger:admin` too, never `transfers:read` (`reverse-
 two exceptions, both made with the calling service's own identity and the `ledger:book` scope, on `/internal/**` only: a booking, because
 the recovery job retries it without a user (`book-journal-entry.md` Q11), and the lookup of a customer's account, because a sender's token
 cannot read the receiver's account (`open-account.md` Q11). The caller still checks that the customer owns the account they send
-from. Funding from SETTLEMENT needs `ledger:admin` (Q12). A sign-in with `ledger:admin` and any customer scope may do neither: it is
-misconfigured (`sign-in.md` Q14).
+from. Funding from SETTLEMENT needs `ledger:admin` (Q12). A sign-in with `ledger:admin` and any customer scope, or `ledger:book`, may do
+nothing as an officer: it is misconfigured (`sign-in.md` Q14, `book-journal-entry.md` Q17).
 
 The gateway and every service each check that a token is genuine, current and ours (its `aud` names `ledger-payments`), with no extra time
 once it has expired (`sign-in.md` Q15); only the service checks scopes and the owner (Q6). A service's token names it by a fixed name such

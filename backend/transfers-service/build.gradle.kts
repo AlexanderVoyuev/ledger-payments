@@ -70,6 +70,11 @@ tasks.check {
 	dependsOn(checkJooq)
 }
 
+tasks.test {
+	// SignInIT runs against this setup, so a change to it must run the tests again.
+	inputs.dir("../keycloak").withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 // Nobody edits generated code, so nobody needs to hear about its style.
 tasks.withType<Detekt>().configureEach {
 	exclude { it.file.startsWith(committedJooq.asFile) }

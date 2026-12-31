@@ -38,6 +38,20 @@ class TestTokens {
         fun tokenSignedByAnotherKeyFor(customerId: String) =
             sign(customerId, "transfers:read transfers:write", OTHER_KEYS)
 
+        /** Of a bank officer, who has no permission of a customer (sign-in.md Rule 5). */
+        fun officerTokenFor(officerId: String) = sign(officerId, "ledger:admin", KEYS)
+
+        /**
+         * Misconfigured: an officer's sign-in must never have a permission of a customer (sign-in.md Q14) or of a
+         * service (book-journal-entry.md Q17).
+         */
+        fun officerTokenWith(
+            otherPermission: String,
+            officerId: String,
+        ) = sign(officerId, "ledger:admin $otherPermission", KEYS)
+
+        fun officerTokenSignedByAnotherKeyFor(officerId: String) = sign(officerId, "ledger:admin", OTHER_KEYS)
+
         private fun sign(
             customerId: String,
             scope: String,
