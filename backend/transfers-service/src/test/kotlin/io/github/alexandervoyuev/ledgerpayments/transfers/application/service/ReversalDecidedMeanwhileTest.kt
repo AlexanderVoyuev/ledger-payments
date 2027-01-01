@@ -1,6 +1,7 @@
 package io.github.alexandervoyuev.ledgerpayments.transfers.application.service
 
 import io.github.alexandervoyuev.ledgerpayments.transfers.TestcontainersConfiguration
+import io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.messaging.OutboxWriter
 import io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.ReversalPersistenceAdapter
 import io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.ReversalRequestPersistenceAdapter
 import io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.TransferPersistenceAdapter
@@ -25,6 +26,8 @@ import io.kotest.matchers.shouldBe
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration
+import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration
 import org.springframework.boot.jooq.test.autoconfigure.JooqTest
 import org.springframework.context.annotation.Import
 import org.springframework.transaction.annotation.Propagation
@@ -36,12 +39,14 @@ import java.time.ZoneOffset
 import java.util.UUID
 
 @JooqTest
+@ImportAutoConfiguration(JacksonAutoConfiguration::class)
 @Import(
     TestcontainersConfiguration::class,
     TransferPersistenceAdapter::class,
     ReversalPersistenceAdapter::class,
     ReversalRequestPersistenceAdapter::class,
     ReversalIntake::class,
+    OutboxWriter::class,
     ReversalOutcome::class,
 )
 // Every step is committed, as in the service, so the request finds what the recovery job has stored.
@@ -162,7 +167,7 @@ internal class ReversalDecidedMeanwhileTest(
     ) {
         val pending = reversals.findByTransfer(transfer.id).single()
         if (decision == "reversed") {
-            outcome.store(pending.complete(), transfer.reverse(BOOKED_AT))
+            outcome.store(pending.complete(), transfer, BOOKED_AT)
         } else {
             reversals.update(pending.refuse(ReversalRefusal.AccountClosed))
         }

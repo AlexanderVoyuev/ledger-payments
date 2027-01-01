@@ -24,15 +24,16 @@ internal interface LedgerApi {
         @RequestParam currency: String,
     ): BankAccountsResponse
 
+    /** Null when the answer has no body, which the ledger never sends. */
     @PostExchange("/internal/bookings")
     fun book(
         @RequestHeader("Idempotency-Key") requestId: UUID,
         @RequestBody booking: BookingRequest,
-    )
+    ): BookedEntryResponse?
 
     /**
-     * Sends no body: the ledger builds the mirror of the booking itself (reverse-journal-entry.md Q1). Null when the
-     * answer has none, which the ledger never sends.
+     * Sends no body: the ledger builds the mirror of the booking itself (reverse-journal-entry.md Q1). Null as for
+     * [book].
      */
     @PostExchange("/internal/reversals")
     fun reverse(

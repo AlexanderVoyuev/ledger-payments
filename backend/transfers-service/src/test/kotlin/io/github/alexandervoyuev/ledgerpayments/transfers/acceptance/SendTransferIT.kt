@@ -17,6 +17,7 @@ import com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration.options
 import com.github.tomakehurst.wiremock.http.Fault
 import com.github.tomakehurst.wiremock.stubbing.StubMapping
+import io.github.alexandervoyuev.ledgerpayments.transfers.KafkaTestcontainersConfiguration
 import io.github.alexandervoyuev.ledgerpayments.transfers.TestClock
 import io.github.alexandervoyuev.ledgerpayments.transfers.TestTokens
 import io.github.alexandervoyuev.ledgerpayments.transfers.TestcontainersConfiguration
@@ -53,7 +54,12 @@ import java.util.concurrent.TimeUnit
 /** Acceptance tests for `docs/specs/send-transfer.md`. WireMock stands in for `ledger-service` and Keycloak. */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(TestcontainersConfiguration::class, TestTokens::class, TestClock::class)
+@Import(
+    TestcontainersConfiguration::class,
+    KafkaTestcontainersConfiguration::class,
+    TestTokens::class,
+    TestClock::class,
+)
 class SendTransferIT(
     @Autowired private val mvc: MockMvcTester,
     @Autowired private val json: JsonMapper,
@@ -1244,7 +1250,9 @@ class SendTransferIT(
     private fun ledgerAnswersTooLate(books: Boolean): StubMapping {
         val answer =
             if (books) {
-                okJson("{}").withStatus(201).withTransformers(LedgerBalances.NAME)
+                okJson("""{"id": "${UUID.randomUUID()}", "bookedAt": "2026-12-28T09:00:00Z", "postings": []}""")
+                    .withStatus(201)
+                    .withTransformers(LedgerBalances.NAME)
             } else {
                 aResponse().withStatus(503)
             }

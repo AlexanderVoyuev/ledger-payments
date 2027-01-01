@@ -15,4 +15,7 @@ interface TransferRepository {
 
     /** The transfer as it is now, whoever sent it. */
     fun findById(id: TransferId): Transfer?
+
+    /** The transfer as it is now. Nobody else can change it until the caller's transaction ends. */
+    fun findForUpdate(id: TransferId): Transfer
 }

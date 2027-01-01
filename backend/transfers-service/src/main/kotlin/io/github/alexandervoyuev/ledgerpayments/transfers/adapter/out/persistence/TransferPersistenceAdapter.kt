@@ -45,6 +45,14 @@ internal class TransferPersistenceAdapter(
     override fun findById(id: TransferId): Transfer? =
         jooq.fetchOne(TRANSFER, TRANSFER.ID.eq(id.value))?.let(::transferOf)
 
+    override fun findForUpdate(id: TransferId): Transfer =
+        jooq
+            .selectFrom(TRANSFER)
+            .where(TRANSFER.ID.eq(id.value))
+            .forUpdate()
+            .fetchSingle()
+            .let(::transferOf)
+
     private fun statesBefore(next: TransferState): List<TransferState> =
         when (next) {
             is TransferState.Reversed -> {

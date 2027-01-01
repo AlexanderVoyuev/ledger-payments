@@ -4,5 +4,7 @@ import org.springframework.boot.fromApplication
 import org.springframework.boot.with
 
 fun main(args: Array<String>) {
-    fromApplication<TransfersServiceApplication>().with(TestcontainersConfiguration::class).run(*args)
+    fromApplication<TransfersServiceApplication>()
+        .with(TestcontainersConfiguration::class, KafkaTestcontainersConfiguration::class)
+        .run(*args)
 }

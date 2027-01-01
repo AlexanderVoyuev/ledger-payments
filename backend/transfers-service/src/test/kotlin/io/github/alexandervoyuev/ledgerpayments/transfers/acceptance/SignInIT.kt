@@ -15,6 +15,7 @@ import com.github.tomakehurst.wiremock.extension.ResponseDefinitionTransformerV2
 import com.github.tomakehurst.wiremock.http.Fault
 import com.github.tomakehurst.wiremock.http.ResponseDefinition
 import com.github.tomakehurst.wiremock.stubbing.ServeEvent
+import io.github.alexandervoyuev.ledgerpayments.transfers.KafkaTestcontainersConfiguration
 import io.github.alexandervoyuev.ledgerpayments.transfers.KeycloakTestcontainersConfiguration
 import io.github.alexandervoyuev.ledgerpayments.transfers.KeycloakTestcontainersConfiguration.KeycloakContainer
 import io.github.alexandervoyuev.ledgerpayments.transfers.TestClock
@@ -59,7 +60,12 @@ import java.util.UUID
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(TestcontainersConfiguration::class, KeycloakTestcontainersConfiguration::class, TestClock::class)
+@Import(
+    TestcontainersConfiguration::class,
+    KafkaTestcontainersConfiguration::class,
+    KeycloakTestcontainersConfiguration::class,
+    TestClock::class,
+)
 class SignInIT(
     @Autowired private val mvc: MockMvcTester,
     @Autowired private val json: JsonMapper,

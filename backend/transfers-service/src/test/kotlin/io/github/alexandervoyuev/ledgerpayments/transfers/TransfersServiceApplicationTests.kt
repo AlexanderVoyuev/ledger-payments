@@ -10,7 +10,7 @@ import org.springframework.scheduling.config.FixedRateTask
 import org.springframework.scheduling.config.ScheduledTaskHolder
 import java.time.Duration
 
-@Import(TestcontainersConfiguration::class)
+@Import(TestcontainersConfiguration::class, KafkaTestcontainersConfiguration::class)
 @SpringBootTest
 class TransfersServiceApplicationTests(
     @Autowired private val scheduled: ScheduledTaskHolder,

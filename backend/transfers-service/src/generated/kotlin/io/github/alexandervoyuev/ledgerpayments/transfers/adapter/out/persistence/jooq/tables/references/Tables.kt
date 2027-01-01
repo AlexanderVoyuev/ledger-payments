@@ -8,6 +8,11 @@ package io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persist
 
 
 /**
+ * The table <code>outbox_event</code>.
+ */
+val OUTBOX_EVENT: io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.OutboxEvent = io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.OutboxEvent.OUTBOX_EVENT
+
+/**
  * The table <code>transfer</code>.
  */
 val TRANSFER: io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.Transfer = io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.Transfer.TRANSFER

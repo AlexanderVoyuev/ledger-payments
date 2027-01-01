@@ -234,6 +234,10 @@ no circuit breaker yet. `SignInIT` runs it with the real Keycloak.
 implemented (`ReverseTransferIT`). Its Q1 lets a bank officer look up a single transfer, its Q6 keeps a transfer COMPLETED while its
 reversal, a record of its own, is pending, its Q9 (added 2026-12-30) shows both as they were at one moment, and its Q13 shows the sender the
 ledger's booking time of the reversal.
+`docs/specs/publish-transfer-events.md` is agreed (2026-12-31), with Q1 to Q9, for `transfers-service`; Rules 1 to 7
+are implemented (`PublishTransferEventsIT`). It publishes only outcomes (completed, rejected, reversed), each a type with a schema of its
+own (Q6), keyed by the transfer id, and takes over the ledger's decisions about relay, alert and clean-up (Q7). Its Q9 leaves the design
+document's demo consumer to a decision after the UI.
 `docs/specs/sign-in.md` is agreed (2026-12-26), with Q1 to Q18, for `api-gateway`, Keycloak and the permission checks of `ledger-service`;
 Rules 1, 2 and 5 are implemented and tested in `ledger-service` (`SignInIT`), Rules 3, 4, 6 and 7 in both services: each has a `SignInIT`.
 `transfers-service` checks its own permissions of Rule 5 (`TransferControllerTest`, `SendTransferIT`); its `SignInIT` tests the

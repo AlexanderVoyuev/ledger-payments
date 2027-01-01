@@ -189,6 +189,8 @@ The booking may have happened even when its answer does not arrive in time.
   booking was asked for, the answer is "temporarily unavailable" (Q13); while the booking is awaited, it is PENDING, and only the recovery
   job asks again. The gateway waits 2 seconds for a service, so Anna gets this answer and not the gateway's own error. A slow ledger
   gives more PENDING answers. Rejected: a limit per question, because three or four of them together take longer than the gateway waits.
+- Added (2026-12-31, `publish-transfer-events.md` Q5): a booking answer that does not say when the transfer was booked decides nothing. The
+  transfer is PENDING, and the recovery job asks again. The ledger always says it, so this should never happen. Built with that story.
 
 ## Rule 7: Must show a transfer only to its sender
 

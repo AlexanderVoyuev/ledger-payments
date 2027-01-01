@@ -31,6 +31,8 @@ Commands are synchronous REST (`RestClient` HTTP interfaces). Facts are Kafka ev
 - Every call has a timeout (connect 500 ms, read 2 s), and later a Resilience4j circuit breaker, which is not built yet. The recovery job
   retries, with the pauses of ADR 7. Only idempotent calls are retried.
 - **A timeout is not a failure**: the booking may have happened. The transfer becomes PENDING (202), never REJECTED.
+  The same goes for a 201 that does not say when the transfer was booked (`bookedAt`), because its event says that time
+  (`publish-transfer-events.md` Q5).
 - A reversal sends the transfer's id as its key too, and no body: the ledger builds the mirror. Without an answer the reversal stays pending
   (202) and the transfer COMPLETED. Only a 422 with `INSUFFICIENT_FUNDS`, `ACCOUNT_CLOSED` or `ENTRY_NOT_FOUND` refuses it
   (`reverse-transfer.md` Rules 4 and 6). A 201 must say when the reversal was booked (`bookedAt`), because the sender sees that time (its
@@ -44,6 +46,8 @@ Commands are synchronous REST (`RestClient` HTTP interfaces). Facts are Kafka ev
 
 - Every copy of the service looks every second for transfers that are due (`RecoveryJob`).
 - Retries PENDING transfers through an inbound port, with the same key. It never creates a new one.
+- A customer's request and the job can ask about the same transfer: both store the answer through `TransferOutcome.decide`, which keeps the
+  first outcome (`publish-transfer-events.md` Rule 1). A booking of a transfer that is stored as REJECTED is an error, never ignored.
 - Retries pending reversals in the same way, with the same pauses (`UnfinishedReversalRepository`, `reverse-transfer.md` Rule 6).
   An officer's request and the job can ask about the same reversal: both store the answer through `ReversalOutcome.decide`, which keeps
   the first outcome (Q12).
@@ -63,18 +67,26 @@ Commands are synchronous REST (`RestClient` HTTP interfaces). Facts are Kafka ev
 ## Events (`adapter/*/messaging`)
 
 - A polling relay publishes the outbox to `ledger.entries` or `transfers.events`.
-- In `ledger-service` only one relay publishes at a time, never several with `SKIP LOCKED`: they would publish one account's events out of
-  order (`publish-journal-entries.md` Rule 3, Q5). It holds a session lock, and reads and marks events in that same session
-  (ADR 11). An event that cannot be published is retried, and nothing overtakes it (Q6). After a failed send the relay pauses, from 200 ms
-  up to 10 seconds (Q14).
-- `OutboxAlert` logs one ERROR line when the oldest waiting event is 5 minutes old (Q13). Schedule it, and anything else that must run while
-  the relay hangs, with `fixedRate`: Spring runs all `fixedDelay` tasks on one thread.
+- In `transfers-service`, `TransferOutcome` and `ReversalOutcome` store an outcome and its event in one transaction, through
+  `TransferEventPublisher`. A PENDING transfer and a refused reversal have no event (`publish-transfer-events.md` Rule 1, Q2). An event says
+  everything about its transfer, with the field names of the API, but names no customer and no officer (Rule 2, `TransferEvent`).
+- In both services, `OutboxCleanup` removes an event 7 days after it was published, and never an unpublished one (Q8).
+- In both services only one relay publishes at a time, never several with `SKIP LOCKED`: they would publish the events of one account, or
+  of one transfer, out of order (`publish-journal-entries.md` Rule 3, Q5; `publish-transfer-events.md` Rule 3, Q7). It holds a session
+  lock, and reads and marks events in that same session (ADR 11). An event that cannot be published is retried, and nothing overtakes it
+  (Q6). After a failed send both relays pause, from 200 ms up to 10 seconds (Q14).
+- In both services, `OutboxAlert` logs one ERROR line when the oldest waiting event is 5 minutes old (Q13). Schedule it, and anything else
+  that must run while the relay hangs, with `fixedRate`: Spring runs all `fixedDelay` tasks on one thread. In `transfers-service` it goes by
+  `outbox_event.stored_at`, not by the times in the event: the ledger may have booked the transfer hours before its event was stored.
+- In `transfers-service` the relay has a scheduler of its own (`RelaySchedulingConfiguration`): while Kafka does not answer, the recovery
+  job must go on, and the other way round (`publish-transfer-events.md` Rule 5).
 - `ledger.entries` has one event per posting, keyed by account id (Q1), and keeps its events without a limit (Q9): `EntriesTopic` sets that
-  on the topic every minute, whoever created it.
+  on the topic every minute, whoever created it. `TransferEventsTopic` does the same for `transfers.events`
+  (`publish-transfer-events.md` Q7).
 - Consumers record processed event ids and skip duplicates.
 - Event schemas live in the versioned `events-contract` module, one file per version: `<topic>/<type>.v<N>.schema.json`. Never share domain
   classes. Every event names its `type` and `version` in its body, and the tests check it against its schema. The schema describes every
-  field in words. A new optional field, kind of booking or kind of account goes into the same version; any other change is a new version in
-  a new file (`publish-journal-entries.md` Rule 7).
+  field in words. A new optional field, kind of booking, kind of account or reason for a rejection goes into the same version; any other
+  change is a new version in a new file (`publish-journal-entries.md` Rule 7, `publish-transfer-events.md` Rule 7).
 - W3C `traceparent` travels in HTTP and Kafka headers (in `ledger.entries` once tracing is built, `publish-journal-entries.md` Q11). The
   trace id is in every log line.

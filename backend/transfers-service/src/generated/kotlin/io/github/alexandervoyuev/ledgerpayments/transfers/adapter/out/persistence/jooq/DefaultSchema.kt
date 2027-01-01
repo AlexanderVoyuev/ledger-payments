@@ -26,6 +26,11 @@ open class DefaultSchema : SchemaImpl(DSL.name(""), io.github.alexandervoyuev.le
     }
 
     /**
+     * The table <code>outbox_event</code>.
+     */
+    val OUTBOX_EVENT: io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.OutboxEvent get() = io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.OutboxEvent.OUTBOX_EVENT
+
+    /**
      * The table <code>transfer</code>.
      */
     val TRANSFER: io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.Transfer get() = io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.Transfer.TRANSFER
@@ -48,6 +53,7 @@ open class DefaultSchema : SchemaImpl(DSL.name(""), io.github.alexandervoyuev.le
     override fun getCatalog(): Catalog = io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.DefaultCatalog.DEFAULT_CATALOG
 
     override fun getTables(): List<Table<*>> = listOf(
+        io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.OutboxEvent.OUTBOX_EVENT,
         io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.Transfer.TRANSFER,
         io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferRequest.TRANSFER_REQUEST,
         io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.jooq.tables.TransferReversal.TRANSFER_REVERSAL,

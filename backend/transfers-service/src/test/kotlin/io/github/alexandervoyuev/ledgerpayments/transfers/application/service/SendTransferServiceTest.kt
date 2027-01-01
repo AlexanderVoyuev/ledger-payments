@@ -31,6 +31,7 @@ import java.time.ZoneOffset
 import java.util.UUID
 
 class SendTransferServiceTest {
+    private val books = BookingResult.Booked(Instant.parse("2026-12-31T09:00:00Z"))
     private val anna = CustomerId(UUID.randomUUID())
     private val annas = AccountId(UUID.randomUUID())
     private val johns = AccountId(UUID.randomUUID())
@@ -55,7 +56,7 @@ class SendTransferServiceTest {
     /** A crash after the booking must leave a trace, so the recovery job can finish the transfer (ADR 7). */
     @Test
     fun savesTheTransferBeforeItAsksTheLedgerToBook() {
-        val transfer = service(BookingResult.Booked).send(fifty(from = annas)).transfer
+        val transfer = service(books).send(fifty(from = annas)).transfer
 
         transfer.state shouldBe TransferState.Completed
         transfer.sender shouldBe anna
@@ -68,7 +69,7 @@ class SendTransferServiceTest {
      */
     @Test
     fun decidesTheFeeAndItsAccountBeforeItStoresTheTransfer() {
-        val service = service(BookingResult.Booked)
+        val service = service(books)
 
         repeat(64) { service.send(fifty(from = annas)) }
         service.send(SendTransferCommand(anna, annasLastThirtyCents, johns, Money(30, Currency.EUR), "K1"))
@@ -101,7 +102,7 @@ class SendTransferServiceTest {
         val notAnnas = listOf(AccountId(UUID.randomUUID()), marys)
 
         notAnnas.forEach { account ->
-            shouldThrowExactly<AccountNotFoundException> { service(BookingResult.Booked).send(fifty(from = account)) }
+            shouldThrowExactly<AccountNotFoundException> { service(books).send(fifty(from = account)) }
         }
 
         events shouldBe emptyList()
@@ -113,7 +114,7 @@ class SendTransferServiceTest {
         val unknown = AccountId(UUID.randomUUID())
 
         shouldThrowExactly<AccountNotFoundException> {
-            service(BookingResult.Booked).send(fifty(from = annas).copy(to = unknown))
+            service(books).send(fifty(from = annas).copy(to = unknown))
         }.message shouldBe "Account ${unknown.value} was not found"
 
         events shouldBe emptyList()
@@ -123,7 +124,7 @@ class SendTransferServiceTest {
     @Test
     fun storesNothingWhenTheLedgerCannotNameItsFeeAccounts() {
         val withoutFeeAccounts =
-            object : LedgerClient by LedgerWithTwoAccounts(BookingResult.Booked) {
+            object : LedgerClient by LedgerWithTwoAccounts(books) {
                 override fun findFeeAccounts(currency: Currency) =
                     throw LedgerUnavailableException(RuntimeException("down"))
             }
@@ -139,7 +140,7 @@ class SendTransferServiceTest {
     fun asksTheLedgerEverythingWithinOneLimit() {
         val limits = mutableListOf<Duration>()
         val questions = mutableListOf<String>()
-        val ledger = LedgerWithTwoAccounts(BookingResult.Booked)
+        val ledger = LedgerWithTwoAccounts(books)
         var withinLimit = false
         val watched =
             object : LedgerClient {
@@ -179,7 +180,7 @@ class SendTransferServiceTest {
     @Test
     fun answersARepeatWithoutAskingTheLedger() {
         val command = fifty(from = annas)
-        val sent = service(BookingResult.Booked).send(command).transfer
+        val sent = service(books).send(command).transfer
         remembered[anna to command.key] = sent
         events.clear()
         val whileTheLedgerIsDown = service(LedgerNobodyMayAsk)
@@ -193,7 +194,7 @@ class SendTransferServiceTest {
     @Test
     fun createsOneTransferWhenARequestAndItsRetryBothFindTheKeyUnused() {
         val command = fifty(from = annas)
-        val first = service(BookingResult.Booked).send(command).transfer
+        val first = service(books).send(command).transfer
         claims shouldBe listOf(TransferRequest(anna, command.key, first.id, first.createdAt))
         events.clear()
 
@@ -207,9 +208,9 @@ class SendTransferServiceTest {
     fun tellsARepeatFromANewTransfer() {
         val command = fifty(from = annas)
 
-        val first = service(BookingResult.Booked).send(command)
+        val first = service(books).send(command)
         val sameMoment = serviceWhile(first.transfer, claims = command.key).send(command)
-        val later = service(BookingResult.Booked).send(command)
+        val later = service(books).send(command)
 
         first shouldBe SendTransferResult.Sent(booked.single().complete())
         sameMoment shouldBe SendTransferResult.Replayed(first.transfer)
@@ -220,7 +221,7 @@ class SendTransferServiceTest {
     @Test
     fun answersARetryAtTheSameMomentOnceTheFirstRequestIsFinished() {
         val command = fifty(from = annas)
-        val finished = service(BookingResult.Booked).send(command).transfer
+        val finished = service(books).send(command).transfer
         val lookUps = mutableListOf(booked.single(), finished)
         val stillBooking =
             object : TransferRequestRepository by requests {
@@ -242,7 +243,7 @@ class SendTransferServiceTest {
     @Test
     fun answersARetryWithTheUnfinishedTransferWhenTheFirstRequestNeverFinishes() {
         val command = fifty(from = annas)
-        val createdAt = service(BookingResult.Booked).send(command).transfer.createdAt
+        val createdAt = service(books).send(command).transfer.createdAt
         val unfinished = booked.single()
         var lookUps = 0
         val neverFinished =
@@ -278,7 +279,7 @@ class SendTransferServiceTest {
     /** PostgreSQL keeps microseconds, and Anna must see the same time now and when she looks it up later. */
     @Test
     fun keepsTheTimeAsPreciselyAsTheDatabaseDoes() {
-        service(BookingResult.Booked).send(fifty(from = annas)).transfer.createdAt shouldBe
+        service(books).send(fifty(from = annas)).transfer.createdAt shouldBe
             Instant.parse("2026-12-28T09:00:00.123456Z")
     }
 
@@ -298,8 +299,8 @@ class SendTransferServiceTest {
     ) = SendTransferService(
         ledger,
         requests,
-        transfers,
         intake,
+        TransferOutcome(transfers, events = { _, _ -> }, clock),
         Fee(50),
         LedgerWait(atMost = Duration.ofMillis(1500), lookEvery = Duration.ofMillis(50)),
         clock,
@@ -311,7 +312,7 @@ class SendTransferServiceTest {
         claims: String,
     ): SendTransferService {
         val claimedMeanwhile =
-            object : LedgerClient by LedgerWithTwoAccounts(BookingResult.Booked) {
+            object : LedgerClient by LedgerWithTwoAccounts(books) {
                 override fun findFeeAccounts(currency: Currency): List<AccountId> {
                     remembered[anna to claims] = other
                     return feeAccounts
@@ -387,5 +388,7 @@ class SendTransferServiceTest {
         }
 
         override fun findById(id: TransferId) = error("Nobody looks a transfer up here")
+
+        override fun findForUpdate(id: TransferId) = stored.single { it.id == id }
     }
 }
