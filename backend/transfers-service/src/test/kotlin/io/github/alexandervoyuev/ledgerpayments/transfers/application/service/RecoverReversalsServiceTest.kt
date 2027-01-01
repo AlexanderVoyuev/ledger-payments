@@ -56,7 +56,7 @@ class RecoverReversalsServiceTest {
                 DueReversals(due),
                 Ledger(answers),
                 transfers,
-                ReversalOutcome(reversals, transfers),
+                ReversalOutcome(reversals, transfers, events = { _, _ -> }),
                 ClockShowing { now },
             )
 
@@ -147,6 +147,8 @@ class RecoverReversalsServiceTest {
         }
 
         override fun findById(id: TransferId) = stored.single { it.id == id }
+
+        override fun findForUpdate(id: TransferId) = error("The transfer was decided before")
     }
 
     private inner class StoredReversals(

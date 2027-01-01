@@ -103,7 +103,8 @@ internal class SendTransferPropertyTest(
         private var now = Instant.parse("2026-12-29T09:00:00.123456Z")
         private val wait = LedgerWait(atMost = Duration.ofMillis(1500), lookEvery = Duration.ofMillis(50))
         private val clock = ClockShowing { now }
-        private val service = SendTransferService(ledger, requests, transfers, intake, Fee(50), wait, clock)
+        private val outcome = TransferOutcome(transfers, events = { _, _ -> }, clock)
+        private val service = SendTransferService(ledger, requests, intake, outcome, Fee(50), wait, clock)
 
         fun send(request: Request): Outcome {
             now += request.after
@@ -211,7 +212,7 @@ internal class SendTransferPropertyTest(
             questions++
             booked += transfer
             return when (next) {
-                Ledger.BOOKS -> BookingResult.Booked
+                Ledger.BOOKS -> BookingResult.Booked(Instant.parse("2026-12-31T09:00:00Z"))
                 Ledger.REFUSES -> BookingResult.Refused(TransferRejection.InsufficientFunds)
                 Ledger.ANSWERS_TOO_LATE -> BookingResult.Unknown
                 Ledger.SEES_THE_SERVICE_CRASH -> throw Crash()

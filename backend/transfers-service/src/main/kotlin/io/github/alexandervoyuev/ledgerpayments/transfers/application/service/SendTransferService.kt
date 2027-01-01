@@ -4,7 +4,6 @@ import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`in`.
 import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`in`.SendTransferResult
 import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`in`.SendTransferUseCase
 import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`out`.LedgerClient
-import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`out`.TransferRepository
 import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`out`.TransferRequestRepository
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.AccountNotFoundException
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Fee
@@ -25,8 +24,8 @@ import java.util.UUID
 internal class SendTransferService(
     private val ledger: LedgerClient,
     private val requests: TransferRequestRepository,
-    private val transfers: TransferRepository,
     private val intake: TransferIntake,
+    private val outcome: TransferOutcome,
     private val fee: Fee,
     private val wait: LedgerWait,
     private val clock: Clock,
@@ -88,11 +87,7 @@ internal class SendTransferService(
         )
     }
 
-    private fun book(requested: Transfer): Transfer {
-        val answered = requested.answeredWith(ledger.book(requested))
-        transfers.update(answered)
-        return answered
-    }
+    private fun book(requested: Transfer): Transfer = outcome.decide(requested.id, ledger.book(requested))
 
     private fun request(command: SendTransferCommand) =
         Transfer.request(

@@ -21,12 +21,17 @@ dependencies {
 	"jooqCodegenImplementation"("org.jooq:jooq-codegen")
 	"jooqCodegenImplementation"("org.testcontainers:testcontainers-postgresql")
 	"jooqCodegenRuntimeOnly"("org.postgresql:postgresql")
+	implementation("org.springframework.boot:spring-boot-starter-kafka")
 	implementation("org.springframework.boot:spring-boot-starter-security-oauth2-client")
 	implementation("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server")
+	testImplementation(project(":events-contract"))
+	testImplementation("com.networknt:json-schema-validator:3.0.9")
 	testImplementation("com.ninja-squad:springmockk:5.0.1")
 	testImplementation("io.kotest:kotest-assertions-core:6.3.0")
 	testImplementation("io.kotest:kotest-property:6.3.0")
+	testImplementation("org.springframework.boot:spring-boot-starter-kafka-test")
 	testImplementation("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server-test")
+	testImplementation("org.testcontainers:testcontainers-kafka")
 	testImplementation("org.wiremock:wiremock-standalone:3.13.3")
 }
 

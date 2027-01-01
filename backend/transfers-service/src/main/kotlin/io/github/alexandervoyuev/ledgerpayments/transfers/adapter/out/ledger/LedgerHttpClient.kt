@@ -56,8 +56,8 @@ internal class LedgerHttpClient(
 
     override fun book(transfer: Transfer): BookingResult =
         try {
-            ledger.book(transfer.id.value, BookingRequest.of(transfer))
-            BookingResult.Booked
+            ledger.book(transfer.id.value, BookingRequest.of(transfer))?.let { BookingResult.Booked(it.bookedAt) }
+                ?: BookingResult.Unknown.also { logUndecided("booking", transfer.id, "it has no body") }
         } catch (ex: RestClientResponseException) {
             REJECTIONS.reasonIn(ex)?.let(BookingResult::Refused)
                 ?: BookingResult.Unknown.also { logUndecided("booking", transfer.id, ex.message) }

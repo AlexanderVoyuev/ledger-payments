@@ -44,7 +44,10 @@ interface LedgerClient {
 }
 
 sealed interface BookingResult {
-    data object Booked : BookingResult
+    /** @property at when the ledger booked it, however late its answer comes (publish-transfer-events.md Q5) */
+    data class Booked(
+        val at: Instant,
+    ) : BookingResult
 
     /** Nothing was booked. */
     data class Refused(

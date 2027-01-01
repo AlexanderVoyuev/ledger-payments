@@ -14,8 +14,8 @@ paths:
 - In `ledger-service`, accounts use JPA and bookings use `JdbcClient` with explicit SQL (locks, batch inserts).
 - `transfers-service` uses jOOQ with Kotlin code generated from the Flyway schema, and no JPA (ADR 7). The generated code is committed in
   `src/generated/kotlin`: never edit it. After a migration changes, run `./gradlew :transfers-service:updateJooq`; `check` fails if it is
-  out of date. Locks and conflicts are explicit in
-  the SQL: `INSERT … ON CONFLICT DO UPDATE … WHERE` the old key is forgotten for keys, `FOR UPDATE SKIP LOCKED` for the recovery job and the outbox relay.
+  out of date. Locks and conflicts are explicit in the SQL: `INSERT … ON CONFLICT DO UPDATE … WHERE` the old key is forgotten for keys,
+  `FOR UPDATE SKIP LOCKED` for the recovery job, and a session advisory lock for the outbox relay, never `SKIP LOCKED` (ADR 11).
 - A JPA entity never writes a balance column.
 - A booking is one transaction, in this order: claim the caller's request id with `INSERT INTO journal_entry … ON CONFLICT DO NOTHING`
   (ADR 9), lock the accounts with `SELECT … FOR UPDATE` **in sorted account-id order**, check the balance, write the postings (with
@@ -49,6 +49,9 @@ paths:
   key is kept without its transfer (`send-transfer.md` Rule 5); the same two for `transfer_reversal_request` (officer and key) and its
   reversal (`reverse-transfer.md` Rule 5); and the unique index `transfer_reversal_one_at_a_time`, which lets only one
   reversal of a transfer be under way or done (`reverse-transfer.md` Rules 5 and 6), and the `CHECK`s that a reversal has a refusal reason
-  exactly when it is REFUSED (its Q5), and a transfer the time of its reversal exactly when it is REVERSED (its Q13).
+  exactly when it is REFUSED (its Q5), and a transfer the time of its reversal exactly when it is REVERSED (its Q13). Its `outbox_event.seq`
+  is generated always too, with a cache of 1, and keeps the events of one transfer in order (`publish-transfer-events.md` Rule 3), and
+  the same trigger refuses to delete an unpublished event (its Rule 6). Its
+  database has the same TCP settings (`publish-transfer-events.md` Q7).
 
 Tests: `@DataJpaTest` on PostgreSQL through Testcontainers, never H2. See `test-rules.md`.

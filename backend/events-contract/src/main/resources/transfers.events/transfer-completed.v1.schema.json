@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TRANSFER_COMPLETED, version 1",
+  "description": "A transfer that ledger-service booked: the receiver has the money. The event says everything about its transfer, so a consumer need not have read an earlier one. The message's key is the id of the transfer, and its header event-id is the event's own id: the same event can arrive more than once, also after a later event of the same transfer. New optional fields may appear without a new version: a consumer ignores a field it does not know. Any other change is a new version, in a file of its own.",
+  "type": "object",
+  "properties": {
+    "type": {
+      "description": "What happened: a transfer was completed. The type and the version together name the contract of the event. New types may appear on the topic, and a consumer skips a type it does not know.",
+      "const": "TRANSFER_COMPLETED"
+    },
+    "version": {
+      "description": "The version of this format. It stays the same when an optional field is added.",
+      "const": 1
+    },
+    "transferId": {
+      "description": "The transfer, by the id that its sender knows.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "fromAccountId": {
+      "description": "The account of the sender.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "toAccountId": {
+      "description": "The account of the receiver.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "amountMinor": {
+      "description": "What the receiver got, in minor units of the currency (5000 is 50.00 EUR).",
+      "type": "integer",
+      "minimum": 1
+    },
+    "feeMinor": {
+      "description": "What the sender paid on top of the amount, in minor units of the currency; 0 when there was no fee.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "currency": {
+      "description": "The ISO 4217 code of the amount and the fee.",
+      "type": "string",
+      "pattern": "^[A-Z]{3}$"
+    },
+    "createdAt": {
+      "description": "When the sender asked for the transfer, in UTC.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "completedAt": {
+      "description": "When ledger-service booked the transfer, in UTC. The event can arrive much later, after an outage of ledger-service, transfers-service or Kafka.",
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "type",
+    "version",
+    "transferId",
+    "fromAccountId",
+    "toAccountId",
+    "amountMinor",
+    "feeMinor",
+    "currency",
+    "createdAt",
+    "completedAt"
+  ]
+}

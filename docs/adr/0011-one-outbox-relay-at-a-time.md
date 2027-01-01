@@ -52,3 +52,10 @@ Option 1, in `OutboxRelay`.
   run, and `PublishJournalEntriesIT` Rule 3 runs a second copy of the service as its own process. Without the lock, both
   failed. Rule 3 also cuts a container that holds the lock off its network, once while idle and once
   while it is being answered. Without the migration for each, nobody took over within the minute.
+
+## Later changes
+
+- 2027-01-01: `transfers-service` publishes `transfers.events` in the same way (`publish-transfer-events.md` Q7), with its own key,
+  `outbox-relay:transfers.events`, and the same TCP settings (`V202701011235__notice_a_lost_host.sql`). Measured there: another copy takes
+  over about 33 seconds after the host disappeared. Without the lock, two copies kept the order of one transfer's events, but a repeat of
+  "completed" arrived after "reversed".

@@ -29,6 +29,7 @@ class RecoverTransfersServiceTest {
     /** Only the ledger decides: without its answer a transfer stays pending, never rejected (send-transfer.md Q10). */
     @Test
     fun asksTheLedgerAgainAboutEveryDueTransferAndStoresItsAnswer() {
+        val books = BookingResult.Booked(Instant.parse("2026-12-31T09:00:00Z"))
         val booked = requested().awaitLedger()
         val refused = requested().awaitLedger()
         val stillUnknown = requested().awaitLedger()
@@ -36,15 +37,16 @@ class RecoverTransfersServiceTest {
         val crashedAndUnknown = requested()
         val answers =
             mapOf(
-                booked to BookingResult.Booked,
+                booked to books,
                 refused to BookingResult.Refused(TransferRejection.InsufficientFunds),
                 stillUnknown to BookingResult.Unknown,
-                crashed to BookingResult.Booked,
+                crashed to books,
                 crashedAndUnknown to BookingResult.Unknown,
             )
-        val stored = StoredTransfers()
+        val stored = StoredTransfers(answers.keys)
+        val outcome = TransferOutcome(stored, events = { _, _ -> }, ClockShowing { now })
 
-        RecoverTransfersService(DueTransfers(answers.keys), Ledger(answers), stored, ClockShowing { now }).recoverDue()
+        RecoverTransfersService(DueTransfers(answers.keys), Ledger(answers), outcome, ClockShowing { now }).recoverDue()
 
         stored.updated shouldBe
             listOf(
@@ -111,7 +113,9 @@ class RecoverTransfersServiceTest {
         override fun reverse(transfer: TransferId) = error("No transfer is reversed here")
     }
 
-    private inner class StoredTransfers : TransferRepository {
+    private inner class StoredTransfers(
+        private val due: Collection<Transfer>,
+    ) : TransferRepository {
         val updated = mutableListOf<Transfer>()
 
         override fun add(transfer: Transfer) = error("The job creates no transfer")
@@ -122,5 +126,7 @@ class RecoverTransfersServiceTest {
         }
 
         override fun findById(id: TransferId) = error("Nobody looks a transfer up here")
+
+        override fun findForUpdate(id: TransferId) = due.single { it.id == id }
     }
 }

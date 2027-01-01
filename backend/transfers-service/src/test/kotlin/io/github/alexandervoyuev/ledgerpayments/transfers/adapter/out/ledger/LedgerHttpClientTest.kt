@@ -170,9 +170,9 @@ class LedgerHttpClientTest {
     @Test
     fun asksTheLedgerToBookTheTransferUnderItsId() {
         signsIn()
-        bookingAnswers(okJson("{}").withStatus(201))
+        bookingAnswers(answerOf("booked with time"))
 
-        ledger.book(TRANSFER) shouldBe BookingResult.Booked
+        ledger.book(TRANSFER) shouldBe BookingResult.Booked(BOOKED_AT)
 
         server.verify(
             1,
@@ -195,9 +195,9 @@ class LedgerHttpClientTest {
     @Test
     fun asksTheLedgerToBookTheFeeAsItsOwnPosting() {
         signsIn()
-        bookingAnswers(okJson("{}").withStatus(201))
+        bookingAnswers(answerOf("booked with time"))
 
-        ledger.book(TRANSFER.copy(feeAccount = FEES)) shouldBe BookingResult.Booked
+        ledger.book(TRANSFER.copy(feeAccount = FEES)) shouldBe BookingResult.Booked(BOOKED_AT)
 
         server.verify(
             1,
@@ -218,10 +218,10 @@ class LedgerHttpClientTest {
     @Test
     fun asksForNoFeePostingWhenThereIsNoFee() {
         signsIn()
-        bookingAnswers(okJson("{}").withStatus(201))
+        bookingAnswers(answerOf("booked with time"))
         val withoutFee = TRANSFER.copy(amount = Money(30, Currency.EUR), fee = Fee(0), feeAccount = FEES)
 
-        ledger.book(withoutFee) shouldBe BookingResult.Booked
+        ledger.book(withoutFee) shouldBe BookingResult.Booked(BOOKED_AT)
 
         server.verify(
             1,
@@ -241,7 +241,7 @@ class LedgerHttpClientTest {
     @Test
     fun refusesToBookAFeeThatHasNoAccountToGoTo() {
         signsIn()
-        bookingAnswers(okJson("{}").withStatus(201))
+        bookingAnswers(answerOf("booked with time"))
 
         shouldThrowExactly<IllegalStateException> { ledger.book(TRANSFER.copy(feeAccount = null)) }
 
@@ -276,6 +276,27 @@ class LedgerHttpClientTest {
         bookingAnswers(answerOf(answer))
 
         ledger.book(TRANSFER) shouldBe BookingResult.Unknown
+    }
+
+    /**
+     * The ledger always says when it booked a transfer. An answer that does not is not one to rely on, so nobody knows
+     * the outcome, and the service asks again (publish-transfer-events.md Q5).
+     */
+    @ParameterizedTest(name = "{0}: {1}")
+    @CsvSource(
+        "booked with time,    booked",
+        "booked without time, unknown",
+        "no body,             unknown",
+    )
+    fun readsWhenTheLedgerBookedTheTransfer(
+        answer: String,
+        outcome: String,
+    ) {
+        signsIn()
+        bookingAnswers(answerOf(answer))
+
+        ledger.book(TRANSFER) shouldBe
+            if (outcome == "booked") BookingResult.Booked(BOOKED_AT) else BookingResult.Unknown
     }
 
     /** The accounts were checked, and then the service cannot renew its sign-in (sign-in.md Rule 7). */
@@ -315,9 +336,8 @@ class LedgerHttpClientTest {
             reversalAnswers(answerOf(answer))
         }
 
-        val bookedAt = Instant.parse("2026-12-30T09:00:00.123456Z")
         ledger.reverse(TRANSFER.id) shouldBe
-            if (outcome == "reversed") ReversalResult.Reversed(bookedAt) else ReversalResult.Unknown
+            if (outcome == "reversed") ReversalResult.Reversed(BOOKED_AT) else ReversalResult.Unknown
 
         server.verify(
             timesAsked,
@@ -376,7 +396,7 @@ class LedgerHttpClientTest {
         val patient = ledgerClient(timeout = Duration.ofSeconds(5))
         signsIn()
         lookupAnswers(problem(404, "ACCOUNT_NOT_FOUND").withFixedDelay(600))
-        bookingAnswers(okJson("{}").withStatus(201).withFixedDelay(600))
+        bookingAnswers(answerOf("booked with time").withFixedDelay(600))
 
         val answers =
             patient.answeringWithin(Duration.ofSeconds(1)) {
@@ -408,11 +428,11 @@ class LedgerHttpClientTest {
     @Test
     fun usesOneSignInOfItsOwnForEveryone() {
         signsIn()
-        bookingAnswers(okJson("{}").withStatus(201))
+        bookingAnswers(answerOf("booked with time"))
 
         listOf("anna", "john", null).forEach { customer ->
             SecurityContextHolder.getContext().authentication = customer?.let { TestingAuthenticationToken(it, "") }
-            ledger.book(TRANSFER) shouldBe BookingResult.Booked
+            ledger.book(TRANSFER) shouldBe BookingResult.Booked(BOOKED_AT)
         }
 
         server.verify(1, postRequestedFor(urlEqualTo(SIGN_IN)))
@@ -424,9 +444,9 @@ class LedgerHttpClientTest {
         signsIn()
         bookingAnswers(answerOf("401"))
         ledger.book(TRANSFER) shouldBe BookingResult.Unknown
-        bookingAnswers(okJson("{}").withStatus(201))
+        bookingAnswers(answerOf("booked with time"))
 
-        ledger.book(TRANSFER) shouldBe BookingResult.Booked
+        ledger.book(TRANSFER) shouldBe BookingResult.Booked(BOOKED_AT)
 
         server.verify(2, postRequestedFor(urlEqualTo(SIGN_IN)))
     }
@@ -494,13 +514,13 @@ class LedgerHttpClientTest {
 
     private fun answerOf(name: String): ResponseDefinitionBuilder =
         when (name) {
-            "booked", "booked without time" -> okJson("{}").withStatus(201)
+            "booked without time" -> okJson("{}").withStatus(201)
             "booked with time" -> okJson(BOOKED_ENTRY).withStatus(201)
             "no body" -> aResponse().withStatus(201)
             "plain 404" -> aResponse().withStatus(404)
             "500" -> aResponse().withStatus(500)
             "401" -> problem(401, "UNAUTHENTICATED")
-            "too late" -> okJson("{}").withFixedDelay(TOO_LATE)
+            "too late" -> okJson(BOOKED_ENTRY).withStatus(201).withFixedDelay(TOO_LATE)
             "closed connection" -> aResponse().withFault(Fault.EMPTY_RESPONSE)
             "not JSON" -> aResponse().withHeader("Content-Type", "text/html").withBody("<html>Back soon</html>")
             "key reused" -> problem(422, "IDEMPOTENCY_KEY_REUSED")
@@ -525,6 +545,7 @@ class LedgerHttpClientTest {
         const val SIGN_IN = "/realms/ledger-payments/protocol/openid-connect/token"
         const val TOKEN = "transfers-service-token"
         const val TOO_LATE = 900
+        val BOOKED_AT: Instant = Instant.parse("2026-12-30T09:00:00.123456Z")
         val SHORT_WAIT: Duration = Duration.ofMillis(300)
 
         val ANNA = CustomerId(UUID.fromString("6d2a9f31-4c8e-4b07-9e15-3a7c0d8b2f64"))

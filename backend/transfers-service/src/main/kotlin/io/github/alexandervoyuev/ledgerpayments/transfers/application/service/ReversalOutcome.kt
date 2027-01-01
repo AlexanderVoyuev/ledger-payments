@@ -2,12 +2,14 @@ package io.github.alexandervoyuev.ledgerpayments.transfers.application.service
 
 import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`out`.ReversalRepository
 import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`out`.ReversalResult
+import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`out`.TransferEventPublisher
 import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`out`.TransferRepository
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Reversal
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.ReversalState
 import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.Transfer
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.Instant
 
 /**
  * Stores what became of a reversal. A class of its own, as [TransferIntake] is, because no transaction may be open
@@ -17,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional
 internal class ReversalOutcome(
     private val reversals: ReversalRepository,
     private val transfers: TransferRepository,
+    private val events: TransferEventPublisher,
 ) {
     /**
      * Stores what the ledger's [answer] makes of the [pending] reversal of [transfer], unless it was decided meanwhile:
@@ -39,20 +42,26 @@ internal class ReversalOutcome(
         }
         val answered = pending.answeredWith(answer)
         when (answer) {
-            is ReversalResult.Reversed -> store(answered, transfer.reverse(answer.at))
+            is ReversalResult.Reversed -> store(answered, transfer, answer.at)
             is ReversalResult.Refused -> reversals.update(answered)
             ReversalResult.Unknown -> Unit
         }
         return answered
     }
 
-    /** The ledger has given the money back: the reversal is done and its transfer reversed, both or neither. */
+    /**
+     * The ledger has given the money back, [at] this time: the reversal is done, its [transfer] reversed and the event
+     * of it stored, or none of them.
+     */
     @Transactional
     fun store(
         reversal: Reversal,
         transfer: Transfer,
+        at: Instant,
     ) {
+        val reversed = transfer.reverse(at)
         reversals.update(reversal)
-        transfers.update(transfer)
+        transfers.update(reversed)
+        events.publish(reversed, at)
     }
 }

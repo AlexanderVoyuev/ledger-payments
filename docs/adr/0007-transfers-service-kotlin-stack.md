@@ -144,8 +144,9 @@ database transaction is never held open across an HTTP call.
 7. A retry by the customer never calls `ledger-service`. It returns the transfer's current state, so the recovery job is the only thing
    that finishes a PENDING transfer, and `ledger-service` books each transfer at most once anyway (`book-journal-entry.md` Rule 5).
 
-With the events story, step 5 also writes `TransferCompleted` or `TransferRejected` to the outbox in the same transaction, and the relay
-publishes it to `transfers.events`, keyed by the transfer id.
+With the events story, step 5 also writes `TRANSFER_COMPLETED` or `TRANSFER_REJECTED` to the outbox in the same transaction, and the relay
+publishes it to `transfers.events`, keyed by the transfer id. A reversal writes `TRANSFER_REVERSED` in the same way
+(`publish-transfer-events.md` Q6).
 
 ### Concurrency and consistency
 

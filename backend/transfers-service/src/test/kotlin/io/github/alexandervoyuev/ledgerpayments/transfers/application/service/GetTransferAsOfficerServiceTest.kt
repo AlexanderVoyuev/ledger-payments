@@ -62,6 +62,8 @@ class GetTransferAsOfficerServiceTest {
         override fun add(transfer: Transfer) = error("Looking stores nothing")
 
         override fun update(transfer: Transfer) = error("Looking changes nothing")
+
+        override fun findForUpdate(id: TransferId) = error("Looking changes nothing")
     }
 
     private class StoredReversals(

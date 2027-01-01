@@ -223,7 +223,7 @@ class ReverseTransferServiceTest {
             requests,
             ReversalIntake(requests, reversals),
             LedgerThatReverses(answer),
-            ReversalOutcome(reversals, transfers),
+            ReversalOutcome(reversals, transfers, events = { _, _ -> }),
             LedgerWait(atMost = Duration.ofMillis(1500), lookEvery = Duration.ofMillis(50)),
             clock,
         )
@@ -266,6 +266,8 @@ class ReverseTransferServiceTest {
         }
 
         override fun findById(id: TransferId) = stored?.takeIf { it.id == id }
+
+        override fun findForUpdate(id: TransferId) = error("The transfer was decided before")
     }
 
     private inner class RecordingReversals(

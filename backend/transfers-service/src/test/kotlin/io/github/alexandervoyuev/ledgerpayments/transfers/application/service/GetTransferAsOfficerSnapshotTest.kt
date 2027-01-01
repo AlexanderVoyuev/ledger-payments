@@ -1,6 +1,7 @@
 package io.github.alexandervoyuev.ledgerpayments.transfers.application.service
 
 import io.github.alexandervoyuev.ledgerpayments.transfers.TestcontainersConfiguration
+import io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.messaging.OutboxWriter
 import io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.ReversalPersistenceAdapter
 import io.github.alexandervoyuev.ledgerpayments.transfers.adapter.`out`.persistence.TransferPersistenceAdapter
 import io.github.alexandervoyuev.ledgerpayments.transfers.application.port.`in`.TransferWithReversals
@@ -19,6 +20,8 @@ import io.github.alexandervoyuev.ledgerpayments.transfers.domain.model.TransferI
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration
+import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration
 import org.springframework.boot.jooq.test.autoconfigure.JooqTest
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
@@ -32,10 +35,12 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 @JooqTest
+@ImportAutoConfiguration(JacksonAutoConfiguration::class)
 @Import(
     TestcontainersConfiguration::class,
     TransferPersistenceAdapter::class,
     ReversalPersistenceAdapter::class,
+    OutboxWriter::class,
     ReversalOutcome::class,
     GetTransferAsOfficerService::class,
 )
@@ -58,7 +63,7 @@ internal class GetTransferAsOfficerSnapshotTest(
         transfers.update(completed)
         reversals.add(pending)
 
-        firstRead.isFollowedBy { outcome.store(pending.complete(), completed.reverse(BOOKED_AT)) }
+        firstRead.isFollowedBy { outcome.store(pending.complete(), completed, BOOKED_AT) }
 
         lookUp.get(completed.id) shouldBe TransferWithReversals(completed, listOf(pending))
         // It was finished during that look-up, so the next one shows both changes.

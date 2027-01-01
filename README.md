@@ -21,7 +21,7 @@ Reversing one works in the same way.
 | Part | State |
 |---|---|
 | `ledger-service` | Accounts, bookings, posting history and reversals work. Every booking is published to Kafka through an outbox. |
-| `transfers-service` | In progress. A customer can send money from their own account, with a flat fee, and a request repeated within 24 hours never sends money twice. A transfer that `ledger-service` did not answer for in time is finished by a recovery job. The customer can look their transfer up. A bank officer can reverse a completed transfer, and look up any transfer with its reversals. It publishes no events yet. |
+| `transfers-service` | In progress. A customer can send money from their own account, with a flat fee, and a request repeated within 24 hours never sends money twice. A transfer that `ledger-service` did not answer for in time is finished by a recovery job. The customer can look their transfer up. A bank officer can reverse a completed transfer, and look up any transfer with its reversals. It publishes to Kafka how every transfer ended, and when one is reversed, through an outbox of its own. |
 | `api-gateway` | Routes `/api/v1/accounts/**` and `/api/v1/transfers/**`. Refuses a request without a valid sign-in. No rate limits yet. |
 | `frontend` | Skeleton: an empty page with a header. |
 | Sign-in | Customers can register and sign in with Keycloak, and `ledger-service` accepts their tokens. The UI has no sign-in yet (see [Run](#run)). |
@@ -39,9 +39,10 @@ Each feature starts as a spec with rules and examples, and its acceptance tests 
 | [Keep the ledger correct under load](docs/specs/ledger-under-load.md) | `ledger-service` | implemented, as tests |
 | [Send a transfer](docs/specs/send-transfer.md) | `transfers-service` | implemented |
 | [Reverse a transfer](docs/specs/reverse-transfer.md) | `transfers-service` | implemented |
+| [Publish transfer events](docs/specs/publish-transfer-events.md) | `transfers-service` | implemented |
 | [Sign in](docs/specs/sign-in.md) | `api-gateway` | implemented |
 
-Next: the events of transfers, then the UI.
+Next: contract and failure tests between the two services, then the UI.
 
 ## What the ledger guarantees
 

@@ -20,6 +20,7 @@ import com.github.tomakehurst.wiremock.http.Fault
 import com.github.tomakehurst.wiremock.http.ResponseDefinition
 import com.github.tomakehurst.wiremock.stubbing.ServeEvent
 import com.github.tomakehurst.wiremock.stubbing.StubMapping
+import io.github.alexandervoyuev.ledgerpayments.transfers.KafkaTestcontainersConfiguration
 import io.github.alexandervoyuev.ledgerpayments.transfers.TestClock
 import io.github.alexandervoyuev.ledgerpayments.transfers.TestTokens
 import io.github.alexandervoyuev.ledgerpayments.transfers.TestcontainersConfiguration
@@ -60,7 +61,12 @@ import java.util.concurrent.TimeUnit
 /** Acceptance tests for `docs/specs/reverse-transfer.md`. WireMock stands in for `ledger-service` and Keycloak. */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(TestcontainersConfiguration::class, TestTokens::class, TestClock::class)
+@Import(
+    TestcontainersConfiguration::class,
+    KafkaTestcontainersConfiguration::class,
+    TestTokens::class,
+    TestClock::class,
+)
 class ReverseTransferIT(
     @Autowired private val mvc: MockMvcTester,
     @Autowired private val json: JsonMapper,

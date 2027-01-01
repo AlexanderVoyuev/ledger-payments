@@ -26,6 +26,12 @@ class TestTokens {
         /** Stands in for an identity provider the service does not trust. */
         private val OTHER_KEYS = generateKeys()
 
+        /** For a copy of the service in a process of its own, which cannot use [jwtDecoder]. */
+        fun publicKeyAsPem(): String {
+            val key = Base64.getMimeEncoder().encodeToString(KEYS.public.encoded)
+            return listOf("-----BEGIN PUBLIC KEY-----", key, "-----END PUBLIC KEY-----").joinToString("\n")
+        }
+
         /** Every permission of a customer, as each customer's sign-in has (sign-in.md Q8). */
         fun tokenFor(customerId: String) = sign(customerId, "transfers:read transfers:write", KEYS)
 
